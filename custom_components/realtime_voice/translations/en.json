@@ -3,32 +3,12 @@
     "step": {
       "user": {
         "title": "Set up Realtime Voice",
-        "description": "Select the active provider and enter its API key.",
-        "data": {
-          "active_provider": "Active provider",
-          "openai_api_key": "OpenAI API key",
-          "openai_model": "OpenAI model",
-          "openai_voice": "OpenAI voice",
-          "qwen_api_key": "Qwen API key",
-          "qwen_model": "Qwen model",
-          "qwen_voice": "Qwen voice",
-          "instructions": "Assistant instructions",
-          "conversation_idle_seconds": "Model reply timeout (seconds)"
-        }
-      },
-      "reconfigure": {
-        "title": "Reconfigure Realtime Voice",
-        "description": "[Open voice chat]({chat_url}).",
-        "menu_options": {
-          "providers": "Models and voice settings",
-          "text_model": "Assist text model",
-          "mcp_server": "Add or replace an MCP server",
-          "remove_mcp": "Remove an MCP server"
-        }
+        "description": "Add one independent voice or text model service.",
+        "data": {"kind": "Model type"}
       },
       "providers": {
         "title": "Models and voice settings",
-        "description": "Leave API keys blank to keep saved credentials. Switching providers keeps both providers' settings.",
+        "description": "Leave the API key blank to keep it when the provider and endpoint stay unchanged.",
         "data": {
           "active_provider": "Active provider",
           "openai_api_key": "OpenAI API key",
@@ -38,14 +18,32 @@
           "qwen_model": "Qwen model",
           "qwen_voice": "Qwen voice",
           "instructions": "Assistant instructions",
+          "endpoint": "WebSocket endpoint (optional, wss://)",
           "conversation_idle_seconds": "Model reply timeout (seconds)"
         }
       },
       "text_model": {
         "title": "Assist text model",
         "description": "Select this conversation agent in your Assist assistant settings after saving. The AI tool sets are provided by Home Assistant and its integrations.",
-        "data": {"provider": "Provider", "model": "Text model", "api_key": "API key", "llm_apis": "Home Assistant AI tools"}
-      },
+        "data": {"provider": "Provider", "model": "Text model", "api_key": "API key", "endpoint": "Responses API endpoint (optional, https://)", "llm_apis": "Home Assistant AI tools"}
+      }
+    },
+    "error": {
+      "missing_api_key": "Enter an API key for this provider.",
+      "invalid_endpoint": "Enter a valid HTTPS Responses API endpoint.",
+      "invalid_settings": "Check the provider settings and enter a reply timeout between 5 and 600 seconds."
+    },
+    "create_entry": {
+      "default": "[Open Realtime Voice chat]({chat_url}) from the sidebar. The voice page does not require an access token.",
+      "text": "Select the new conversation agent in your Assist assistant settings."
+    },
+    "abort": {"already_configured": "Realtime Voice is already configured."}
+  },
+  "config_subentries": {
+    "mcp": {
+      "entry_type": "MCP server",
+      "initiate_flow": {"user": "Add MCP", "reconfigure": "Edit MCP"},
+      "step": {
       "mcp_server": {
         "title": "Step 1 of 3: Connect to the MCP server",
         "description": "Choose an authentication method. Home Assistant will test the connection and load the tool list.",
@@ -68,29 +66,17 @@
       },
       "mcp_name": {
         "title": "Step 3 of 3: Name the MCP server",
-        "description": "Use an existing name to replace that server's configuration.",
+        "description": "Choose a name unique within this model service.",
         "data": {"name": "Server name"}
-      },
-      "remove_mcp": {
-        "title": "Remove an MCP server",
-        "data": {"alias": "Server"}
       }
     },
     "error": {
-      "missing_api_key": "Enter an API key for this provider.",
-      "invalid_settings": "Check the provider settings and enter a reply timeout between 5 and 600 seconds.",
       "invalid_mcp": "Check the endpoint and credentials. Direct connections with credentials require HTTPS.",
       "mcp_connection_failed": "Could not connect to the MCP server or load its tool list.",
       "no_tools_found": "The MCP server did not return any supported tools.",
       "invalid_tool_selection": "Select 1 to 64 tools from the discovered list.",
-      "invalid_mcp_name": "Enter a name of up to 40 characters. Up to eight servers can be saved."
-    },
-    "create_entry": {
-      "default": "[Open Realtime Voice chat]({chat_url}) from the sidebar. The voice page does not require an access token."
-    },
-    "abort": {
-      "already_configured": "Realtime Voice is already configured.",
-      "no_mcp_servers": "There are no MCP servers to remove."
+      "invalid_mcp_name": "Enter a unique name of up to 40 characters. Up to eight servers can be saved."
+    }
     }
   }
 }

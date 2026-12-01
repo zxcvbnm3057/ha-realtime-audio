@@ -3,7 +3,7 @@
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import DOMAIN
@@ -11,20 +11,25 @@ from . import DOMAIN
 
 async def async_setup_entry(hass, entry, async_add_entities):
     settings, parent_id, _ = entry.runtime_data
-    async_add_entities([
-        VoiceAccessSwitch(hass.data[DOMAIN], settings, entry.entry_id, parent_id, name)
-        for name in (None, *settings.mcp_servers)
-    ])
+    if settings is None:
+        return
+    socket = hass.data[DOMAIN]
+    async_add_entities([VoiceAccessSwitch(socket, settings, entry.entry_id, None)])
+    for item in entry.get_subentries_of_type("mcp"):
+        async_add_entities([VoiceAccessSwitch(socket, settings, entry.entry_id,
+                                             item.subentry_id, item.title, parent_id)],
+                           config_subentry_id=item.subentry_id)
 
 
 class VoiceAccessSwitch(SwitchEntity, RestoreEntity):
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.CONFIG
 
-    def __init__(self, socket, settings, entry_id, parent_id, name):
+    def __init__(self, socket, settings, entry_id, name, title=None, parent_id=None):
         self.socket = socket
         self.settings = settings
         self.server = name
+        self.entry_id = entry_id
         if name is None:
             self._attr_name = "Allow voice chat"
             self._attr_unique_id = f"{entry_id}_voice_access"
@@ -32,8 +37,9 @@ class VoiceAccessSwitch(SwitchEntity, RestoreEntity):
         else:
             self._attr_name = "Allow unauthenticated voice calls"
             self._attr_unique_id = f"{entry_id}_mcp_access_{name}"
-            self._attr_device_info = ChildDeviceInfo(
-                identifiers={(DOMAIN, f"{entry_id}_mcp_{name}")}, parent_device_id=parent_id, name=name,
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, f"{entry_id}_mcp_{name}")}, name=title,
+                via_device_id=parent_id, entry_type=DeviceEntryType.SERVICE,
             )
 
     @property
@@ -79,4 +85,4 @@ class VoiceAccessSwitch(SwitchEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs) -> None:
         self._set(False)
         self.async_write_ha_state()
-        await self.socket.close_connections()
+        await self.socket.close_connections(self.entry_id)

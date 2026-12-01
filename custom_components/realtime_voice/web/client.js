@@ -4,6 +4,7 @@ const speak = get('speak');
 const connect = get('connect');
 const stop = get('stop');
 const provider = get('provider');
+const refreshModels = get('refresh-models');
 const mode = get('mode');
 let current;
 
@@ -50,6 +51,23 @@ async function voiceStatus() {
   return response.json();
 }
 
+async function loadModels() {
+  refreshModels.disabled = connect.disabled = true;
+  const selected = provider.value;
+  try {
+    const { models } = await voiceStatus();
+    provider.replaceChildren(...models.map(model => new Option(model.title, model.id)));
+    if (models.some(model => model.id === selected)) provider.value = selected;
+    status.textContent = '';
+  } catch (error) {
+    provider.replaceChildren();
+    status.textContent = error.message;
+  } finally {
+    refreshModels.disabled = false;
+    connect.disabled = !provider.value;
+  }
+}
+
 function clearAudio(state) {
   for (const source of state.playing) source.stop();
   state.playing.clear();
@@ -64,7 +82,8 @@ function disconnect(state, message) {
   state.stream?.getTracks().forEach((track) => track.stop());
   state.context?.close();
   speak.disabled = stop.disabled = true;
-  mode.disabled = connect.disabled = false;
+  mode.disabled = provider.disabled = refreshModels.disabled = false;
+  connect.disabled = !provider.value;
   speak.textContent = '开始说话';
   status.textContent = message;
 }
@@ -90,7 +109,7 @@ connect.onclick = async () => {
     inputs: new Map(), earlyText: new Map(), replies: new Map(), awaitingReply: false,
   };
   current = state;
-  mode.disabled = connect.disabled = true;
+  mode.disabled = provider.disabled = refreshModels.disabled = connect.disabled = true;
   get('transcript').textContent = '';
   status.textContent = '正在连接';
   try {
@@ -105,16 +124,17 @@ connect.onclick = async () => {
     await state.context.audioWorklet.addModule('/realtime_voice/capture.js');
     state.capture = new AudioWorkletNode(state.context, 'realtime-capture', { numberOfOutputs: 0 });
     state.context.createMediaStreamSource(state.stream).connect(state.capture);
-    const { url, providers: [activeProvider] } = await voiceStatus();
-    provider.textContent = activeProvider;
+    const { url, models } = await voiceStatus();
+    const model = models.find(item => item.id === provider.value);
+    if (!model) throw new Error('所选模型不可用，请刷新模型列表');
     const address = new URL(url, location.href);
     address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = state.ws = new WebSocket(address);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => ws.send(JSON.stringify({
-      type: 'start', provider: activeProvider, format: 'pcm_s16le',
+      type: 'start', model_id: model.id, format: 'pcm_s16le',
       input_rate: state.context.sampleRate,
-      mode: state.mode === 'manual' ? 'manual' : activeProvider === 'qwen' ? 'smart_turn_v2' : 'vad',
+      mode: state.mode === 'manual' ? 'manual' : model.provider === 'qwen' ? 'smart_turn_v2' : 'vad',
     }));
     ws.onclose = () => disconnect(state, state.closeMessage || '连接已关闭');
     ws.onerror = () => disconnect(state, 'WebSocket 连接失败');
@@ -182,3 +202,5 @@ speak.onclick = () => {
 };
 
 stop.onclick = () => disconnect(current, '已断开');
+refreshModels.onclick = loadModels;
+loadModels();

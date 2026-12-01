@@ -19,7 +19,7 @@ async def respond(hass: HomeAssistant, settings: Json, messages: list[Json], too
     try:
         async with asyncio.timeout(30):
             async with async_get_clientsession(hass).post(
-                TEXT_ENDPOINTS[settings["provider"]],
+                settings.get("endpoint") or TEXT_ENDPOINTS[settings["provider"]],
                 headers={"Authorization": f"Bearer {settings['api_key']}"},
                 json={"model": settings["model"], "input": messages, "tools": tools,
                       "store": False, "max_output_tokens": 2048},

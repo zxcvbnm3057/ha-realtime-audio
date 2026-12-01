@@ -1,12 +1,14 @@
 """Home Assistant integration for realtime speech-to-speech providers."""
 
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
+from urllib.parse import urlsplit
 
 import probatio
 import voluptuous as vol
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry, ConfigSubentry
 from homeassistant.components import frontend, panel_custom
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -24,6 +26,33 @@ DEFAULT_PROMPT = (
     "unless its tool result confirms success."
 )
 PLATFORMS = ["conversation", "binary_sensor", "switch"]
+def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
+    if "endpoint" not in data:
+        return data
+    try:
+        endpoint = data["endpoint"]
+        url = urlsplit(endpoint)
+        _ = url.port
+        if (url.scheme == ("wss" if data["kind"] == "voice" else "https") and url.hostname
+                and url.username is None and not url.fragment and "\\" not in endpoint
+                and not any(char.isspace() or ord(char) < 32 for char in endpoint)):
+            return data
+    except ValueError:
+        pass
+    raise vol.Invalid("Invalid model endpoint", path=["endpoint"])
+
+
+MODEL_SCHEMA = vol.All(vol.Schema({
+    vol.Required("kind"): vol.In(("voice", "text")),
+    vol.Required("provider"): vol.In(PROVIDERS),
+    vol.Required("model"): vol.All(str, vol.Length(min=1)),
+    vol.Required("api_key"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("endpoint"): str,
+    vol.Optional("voice"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("instructions", default=DEFAULT_PROMPT): str,
+    vol.Optional("llm_apis", default=list): [str],
+    vol.Optional("conversation_idle_seconds", default=60): vol.All(int, vol.Range(min=5, max=600)),
+}), _validate_model_endpoint)
 
 PROVIDER_SCHEMA = vol.Schema({
     vol.Required("api_key"): vol.All(str, vol.Length(min=1)),
@@ -81,32 +110,37 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    options = OPTIONS_SCHEMA(dict(entry.data))
-    saved = options["providers"]
-    name = options.get("active_provider", next(iter(saved)))
-    provider_options = saved[name]
+    if entry.data.get("kind") == "text":
+        entry.runtime_data = None, None, MODEL_SCHEMA(dict(entry.data))
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        entry.async_on_unload(entry.add_update_listener(_reload_entry))
+        return True
+    options = MODEL_SCHEMA(dict(entry.data))
+    name = options["provider"]
     provider_type = PROVIDERS[name]
     provider = provider_type(Settings(
-        provider_options["api_key"], provider_options.get("model", provider_type.model),
-        provider_options.get("voice", provider_type.voice),
+        options["api_key"], options["model"], options.get("voice", provider_type.voice), options.get("endpoint"),
     ))
-    await panel_custom.async_register_panel(
-        hass, PANEL_PATH, "realtime-voice-chat-panel",
-        sidebar_title="Realtime Voice", sidebar_icon="mdi:message-processing-outline",
-        module_url="/realtime_voice/panel.js",
-    )
-    text = options.get("text_chat")
+    if not frontend.async_panel_exists(hass, PANEL_PATH):
+        await panel_custom.async_register_panel(
+            hass, PANEL_PATH, "realtime-voice-chat-panel",
+            sidebar_title="Realtime Voice", sidebar_icon="mdi:message-processing-outline",
+            module_url="/realtime_voice/panel.js",
+        )
     parent = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"{entry.entry_id}_voice")},
-        name="Realtime Voice", model=provider.settings.model, entry_type=dr.DeviceEntryType.SERVICE,
+        name=entry.title, model=provider.settings.model, entry_type=dr.DeviceEntryType.SERVICE,
     )
+    servers = {subentry.subentry_id: dict(subentry.data)
+               for subentry in entry.get_subentries_of_type("mcp")}
     settings = VoiceSettings(
         {name: provider}, options["instructions"],
-        options["mcp_servers"], options["conversation_idle_seconds"],
+        servers, options["conversation_idle_seconds"], title=entry.title,
     )
-    entry.runtime_data = settings, parent.id, text
+    entry.runtime_data = settings, parent.id, None
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    hass.data[DOMAIN].settings = settings
+    hass.data[DOMAIN].models[entry.entry_id] = settings
+    entry.async_on_unload(entry.add_update_listener(_reload_entry))
     return True
 
 
@@ -114,7 +148,66 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     socket = hass.data[DOMAIN]
-    socket.settings = None
-    frontend.async_remove_panel(hass, PANEL_PATH)
-    await socket.close_connections()
+    if socket.models.pop(entry.entry_id, None) is not None:
+        await socket.close_connections(entry.entry_id)
+        if not socket.models:
+            frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)
     return True
+
+
+async def _reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: dr.AnyDeviceEntry,
+) -> bool:
+    for subentry in entry.get_subentries_of_type("mcp"):
+        if (DOMAIN, f"{entry.entry_id}_mcp_{subentry.subentry_id}") in device.identifiers:
+            hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+            return True
+    return False
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version != 1:
+        return entry.version == 2
+    data = dict(entry.data)
+    if "kind" not in data:
+        legacy = OPTIONS_SCHEMA(data)
+        models = legacy_models(legacy)
+        data, *additional = models
+        for name, config in legacy["mcp_servers"].items():
+            if any(item.title == name for item in entry.get_subentries_of_type("mcp")):
+                continue
+            hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+                subentry_type="mcp", title=name, unique_id=None, data=MappingProxyType(dict(config)),
+            ))
+        for model in additional:
+            hass.async_create_task(hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": SOURCE_IMPORT}, data={
+                    "model_data": model,
+                    "migration_id": f"{entry.entry_id}:{model['kind']}:{model['provider']}",
+                },
+            ))
+    hass.config_entries.async_update_entry(entry, data=data, title=model_title(data), version=2)
+    return True
+
+
+def model_title(data: dict[str, Any]) -> str:
+    return f"{data['model']} ({data['kind'].title()})"
+
+
+def legacy_models(options: dict[str, Any]) -> list[dict[str, Any]]:
+    saved = options["providers"]
+    active = options.get("active_provider", next(iter(saved)))
+    models = []
+    for name in (active, *(name for name in saved if name != active)):
+        models.append(MODEL_SCHEMA({
+            "kind": "voice", "provider": name, "model": PROVIDERS[name].model,
+            **saved[name], "instructions": options["instructions"],
+            "conversation_idle_seconds": options["conversation_idle_seconds"],
+        }))
+    if text := options.get("text_chat"):
+        models.append(MODEL_SCHEMA({"kind": "text", **text, "instructions": options["instructions"]}))
+    return models

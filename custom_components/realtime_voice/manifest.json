@@ -3,7 +3,6 @@
   "name": "Realtime Voice",
   "version": "0.1.0",
   "config_flow": true,
-  "single_config_entry": true,
   "integration_type": "service",
   "iot_class": "cloud_push",
   "dependencies": ["conversation", "frontend", "http", "llm", "panel_custom"],

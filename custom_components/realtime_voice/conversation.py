@@ -25,19 +25,20 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     _, _, settings = entry.runtime_data
     if settings:
-        async_add_entities([TextAgent(entry.entry_id, settings, entry.data.get("instructions"))])
+        title = entry.title if entry.data.get("kind") == "text" else "Realtime Voice Text"
+        async_add_entities([TextAgent(entry.entry_id, title, settings, entry.data.get("instructions"))])
 
 
 class TextAgent(conversation.ConversationEntity):
     _attr_has_entity_name = True
     _attr_name = None
 
-    def __init__(self, entry_id: str, settings: Json, prompt: str | None) -> None:
+    def __init__(self, entry_id: str, title: str, settings: Json, prompt: str | None) -> None:
         self.settings = settings
         self.prompt = prompt
         self._attr_unique_id = f"{entry_id}_text"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._attr_unique_id)}, name="Realtime Voice Text",
+            identifiers={(DOMAIN, self._attr_unique_id)}, name=title,
             model=settings["model"], manufacturer=settings["provider"], entry_type=DeviceEntryType.SERVICE,
         )
         if settings["llm_apis"]:

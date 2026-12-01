@@ -23,7 +23,8 @@ WS_URL = "/api/realtime_voice/ws"
 _LOGGER = logging.getLogger(__name__)
 _START = vol.Schema({
     vol.Required("type"): "start",
-    vol.Required("provider"): str,
+    vol.Optional("provider"): str,
+    vol.Optional("model_id"): str,
     vol.Required("input_rate"): vol.All(int, vol.Range(min=8000, max=96000)),
     vol.Required("format"): "pcm_s16le",
     vol.Optional("mode", default="manual"): vol.In(("manual", "vad", "smart_turn_v2")),
@@ -39,11 +40,12 @@ class VoiceStatusView(HomeAssistantView):
         self.socket = socket
 
     async def get(self, request: web.Request) -> web.Response:
-        settings = self.socket.settings
-        if settings is None or not settings.enabled:
+        models = [{"id": key, "title": settings.title, "provider": next(iter(settings.providers))}
+                  for key, settings in self.socket.models.items() if settings.enabled]
+        if not models:
             raise web.HTTPServiceUnavailable()
         return web.json_response(
-            {"url": WS_URL, "providers": list(settings.providers)},
+            {"url": WS_URL, "models": models, "providers": sorted({model["provider"] for model in models})},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -73,6 +75,7 @@ class VoiceSettings:
     instructions: str
     mcp_servers: dict[str, Json]
     reply_idle_seconds: int
+    title: str
     enabled: bool = True
     enabled_mcp: set[str] = field(default_factory=set)
 
@@ -84,28 +87,28 @@ class VoiceSocketView(HomeAssistantView):
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
-        self.settings: VoiceSettings | None = None
-        self.sockets: set[web.WebSocketResponse] = set()
+        self.models: dict[str, VoiceSettings] = {}
+        self.sockets: dict[web.WebSocketResponse, str | None] = {}
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._stop)
 
     async def _stop(self, event: Event) -> None:
-        self.settings = None
+        self.models.clear()
         await self.close_connections()
 
-    async def close_connections(self) -> None:
-        await asyncio.gather(*(ws.close(code=1001) for ws in tuple(self.sockets)))
+    async def close_connections(self, model_id: str | None = None) -> None:
+        await asyncio.gather(*(ws.close(code=1001) for ws, key in tuple(self.sockets.items())
+                               if model_id is None or key == model_id))
 
     async def get(self, request: web.Request) -> web.WebSocketResponse:
         origin = request.headers.get("Origin")
         if origin is not None and origin != f"{request.scheme}://{request.host}":
             raise web.HTTPForbidden()
-        settings = self.settings
-        if settings is None or not settings.enabled:
+        if not any(settings.enabled for settings in self.models.values()):
             raise web.HTTPServiceUnavailable()
         if self.sockets:
             raise web.HTTPConflict(text="Realtime voice session already active")
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_FRAME_BYTES, compress=False)
-        self.sockets.add(ws)
+        self.sockets[ws] = None
         provider_name = "unselected"
         code = "session_failed"
         try:
@@ -116,16 +119,26 @@ class VoiceSocketView(HomeAssistantView):
                 raise ClientError("expected_start")
             try:
                 start = _START(json_object(first.data))
-                provider_name = start["provider"]
-                provider = settings.providers.get(provider_name)
-                if provider is None:
-                    raise ClientError("provider_not_configured")
+                model_id = start.get("model_id")
+                if model_id is None:
+                    matches = [key for key, settings in self.models.items()
+                               if settings.enabled and start.get("provider") in settings.providers]
+                    if len(matches) != 1:
+                        raise ClientError("model_id_required")
+                    model_id = matches[0]
+                settings = self.models.get(model_id)
+                if settings is None or not settings.enabled:
+                    raise ClientError("model_unavailable")
+                provider_name, provider = next(iter(settings.providers.items()))
+                if start.get("provider", provider_name) != provider_name:
+                    raise ClientError("provider_mismatch")
                 if start["mode"] == "smart_turn_v2" and not isinstance(provider, QwenRealtime):
                     raise ClientError("unsupported_turn_mode")
             except vol.Invalid as exc:
                 raise ClientError("invalid_start") from exc
             async with asyncio.timeout(30 * 60):
-                await self._run(ws, settings, provider, start)
+                self.sockets[ws] = model_id
+                await self._run(ws, model_id, settings, provider, start)
             return ws
         except ClientError as exc:
             code = str(exc)
@@ -142,7 +155,7 @@ class VoiceSocketView(HomeAssistantView):
         except HomeAssistantError as exc:
             _LOGGER.warning("Realtime voice Home Assistant API failure: %s", type(exc).__name__)
         finally:
-            self.sockets.discard(ws)
+            self.sockets.pop(ws, None)
         if ws.prepared and not ws.closed:
             try:
                 await ws.send_json({"type": "error", "code": code})
@@ -152,19 +165,19 @@ class VoiceSocketView(HomeAssistantView):
         return ws
 
     async def _run(
-        self, ws: web.WebSocketResponse, settings: VoiceSettings,
+        self, ws: web.WebSocketResponse, model_id: str, settings: VoiceSettings,
         provider: RealtimeProvider, start: Json,
     ) -> None:
         instructions, tools, call_tool = await prepare_tools(
             self.hass, Context(), self.hass.config.language, None,
             settings.instructions, False,
             {name: config for name, config in settings.mcp_servers.items() if name in settings.enabled_mcp},
-            lambda name: self.settings is settings and settings.enabled and name in settings.enabled_mcp,
+            lambda name: self.models.get(model_id) is settings and settings.enabled and name in settings.enabled_mcp,
         )
-        if ws.closed or self.settings is not settings or not settings.enabled:
+        if ws.closed or self.models.get(model_id) is not settings or not settings.enabled:
             return
         async with connect(self.hass, provider, instructions, tools, start["mode"]) as session:
-            if ws.closed or self.settings is not settings or not settings.enabled:
+            if ws.closed or self.models.get(model_id) is not settings or not settings.enabled:
                 return
             await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le"})
             bridge = VoiceBridge(session, start["input_rate"], start["mode"])

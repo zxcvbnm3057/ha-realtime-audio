@@ -13,6 +13,18 @@ providers = importlib.import_module(f"{package.__name__}.providers")
 bridge = importlib.import_module(f"{package.__name__}.bridge")
 
 
+class ModelEndpointTests(unittest.TestCase):
+    def test_independent_model_endpoints_keep_query_and_use_configured_model(self):
+        first = providers.QwenRealtime(providers.Settings(
+            "key1", "model-a", "voice", "wss://one.example/ws?region=local&model=old",
+        ))
+        second = providers.QwenRealtime(providers.Settings(
+            "key2", "model-b", "voice", "wss://two.example/ws",
+        ))
+        self.assertEqual(first.url, "wss://one.example/ws?region=local&model=model-a")
+        self.assertEqual(second.url, "wss://two.example/ws?model=model-b")
+
+
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_barge_in_clears_playback_without_discarding_next_reply(self):
         finished = asyncio.Event()

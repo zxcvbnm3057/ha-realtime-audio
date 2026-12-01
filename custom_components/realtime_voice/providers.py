@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 import json
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 Json = dict[str, Any]
 
@@ -21,6 +21,7 @@ class Settings:
     api_key: str
     model: str
     voice: str
+    endpoint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,9 @@ class RealtimeProvider(ABC):
 
     @property
     def url(self) -> str:
-        return f"{self.endpoint}?{urlencode({'model': self.settings.model})}"
+        url = urlsplit(self.settings.endpoint or self.endpoint)
+        params = [(key, value) for key, value in parse_qsl(url.query, keep_blank_values=True) if key != "model"]
+        return urlunsplit(url._replace(query=urlencode([*params, ("model", self.settings.model)])))
 
     @abstractmethod
     def session(self, instructions: str, tools: list[Json], mode: str) -> Json:

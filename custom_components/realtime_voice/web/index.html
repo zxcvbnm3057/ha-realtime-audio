@@ -5,12 +5,13 @@
 <title>Realtime Voice</title>
 <main>
   <h1>Realtime Voice</h1>
-  <p>当前提供方 <output id="provider"></output></p>
+  <label>语音模型 <select id="provider"></select></label>
+  <button id="refresh-models">刷新模型</button>
   <label>对话模式 <select id="mode">
     <option value="auto">自动轮次</option>
     <option value="manual">手动提交</option>
   </select></label>
-  <button id="connect">连接</button>
+  <button id="connect" disabled>连接</button>
   <button id="speak" disabled>开始说话</button>
   <button id="stop" disabled>断开</button>
   <p id="status" role="status"></p>

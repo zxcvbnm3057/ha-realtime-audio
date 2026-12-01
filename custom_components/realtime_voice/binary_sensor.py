@@ -10,7 +10,7 @@ from mcp import MCPError
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
-from homeassistant.helpers.device_registry import ChildDeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 
 from . import DOMAIN
@@ -22,10 +22,12 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass, entry, async_add_entities):
     settings, parent_id, _ = entry.runtime_data
-    async_add_entities([
-        McpHealth(entry.entry_id, parent_id, name, config)
-        for name, config in settings.mcp_servers.items()
-    ], update_before_add=True)
+    if settings is None:
+        return
+    for item in entry.get_subentries_of_type("mcp"):
+        async_add_entities([McpHealth(entry.entry_id, parent_id, item.subentry_id, item.title,
+                                     settings.mcp_servers[item.subentry_id])],
+                           update_before_add=True, config_subentry_id=item.subentry_id)
 
 
 class McpHealth(BinarySensorEntity):
@@ -34,11 +36,12 @@ class McpHealth(BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, entry_id, parent_id, name, config):
+    def __init__(self, entry_id, parent_id, name, title, config):
         self.config = config
         self._attr_unique_id = f"{entry_id}_mcp_health_{name}"
-        self._attr_device_info = ChildDeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_mcp_{name}")}, parent_device_id=parent_id, name=name,
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry_id}_mcp_{name}")}, name=title,
+            via_device_id=parent_id, entry_type=DeviceEntryType.SERVICE,
         )
 
     async def async_update(self) -> None:

@@ -6,9 +6,9 @@
 
 1. 将 `custom_components/realtime_voice` 放入 HA 配置目录并重启 HA。
 2. 打开 **设置 → 设备与服务 → 添加集成**，搜索 **Realtime Voice**。
-3. 用单选按钮选择语音提供方，并填写 API Key、模型和音色。助手指令和回复超时是共用设置。
+3. 选择语音或文字模型，填写提供方、模型名、API Key，以及可选的接口地址（语音 `wss://`，文字 `https://`）。每次添加一个独立服务，可重复添加同一提供方的不同模型。
 
-后续可在集成条目的菜单中选择 **重新配置**。已经保存的 API Key 可留空，切换提供方会保留原凭据和模型设置。旧配置会默认使用第一个已保存的提供方。保存后 HA 会重新加载集成并断开现有语音连接。千问使用[千问 AI 平台](https://platform.qianwenai.com/docs/developer-guides/speech/qwen-audio-realtime)的 Key。
+后续可在各模型服务的菜单中选择 **重新配置**。提供方和接口地址不变时，API Key 留空可保留原值。重新加载只会断开该模型的语音连接。旧版配置升级时会拆分为独立模型服务，原有 MCP 配置保留在原先启用的语音模型下。
 
 已有的 `realtime_voice` YAML 配置会在没有集成条目时导入。看到新条目后可以删除旧 YAML 配置。
 
@@ -18,10 +18,10 @@
 
 语音模型显示为服务设备，由 **Allow voice chat** 开关控制入口。开启时，任何可访问此入口的客户端均可使用配置的模型额度，同一时刻限一个连接。
 
-独立语音客户端可直接连接 `/api/realtime_voice/ws`。首帧格式如下。
+网页在连接前选择语音模型。独立客户端可从 `GET /api/realtime_voice/status` 获取 `models` 列表，再直连 `/api/realtime_voice/ws`。首帧格式如下。
 
 ```json
-{"type":"start","provider":"qwen","input_rate":16000,"format":"pcm_s16le","mode":"manual"}
+{"type":"start","model_id":"<models 中的 id>","input_rate":16000,"format":"pcm_s16le","mode":"manual"}
 ```
 
 收到 `ready` 后，以二进制帧发送单声道 PCM16LE。`manual` 模式用 `{"type":"commit"}` 提交一轮；`vad` 和千问专用的 `smart_turn_v2` 持续发送真实采集音频，由模型判断轮次。回复音频以二进制 PCM16LE 帧返回，采样率见 `ready.output_rate`。同一连接内保留模型上下文。自定义客户端应在收到 `clear_audio` 后清空本机播放缓冲，并在采集设备侧启用回声消除。字幕可用 `input_committed` 和 `user_text` 的 `item_id` 配对，助手字幕按 `response_id` 汇总。
@@ -30,17 +30,17 @@
 
 ### Assist 文字模型
 
-在 **重新配置 → Assist 文字模型** 中填写提供方、模型和 API Key，并按需选择 HA 已注册的 AI 工具集。保存后，在 **设置 → 语音助手** 中选择 **Realtime Voice Text** 作为对话代理。该模型注册为一个服务设备和一个 `conversation` 实体，可在 HA 中启停此实体。其他集成注册的 MCP 工具可通过 HA 的 AI 工具集选用。
+添加集成时选择文字类型，并按需选择 HA 已注册的 AI 工具集。保存后，在 **设置 → 语音助手** 中选择对应模型的 `conversation` 实体作为对话代理。每个文字服务只有一个实体，其他集成注册的 MCP 工具可通过 HA 的 AI 工具集选用。
 
 ## 外部 MCP 工具
 
-打开 **重新配置 → 添加或替换 MCP 服务器**。第一页按所选认证方式显示连接字段。连接测试和工具发现成功后，第二页勾选允许调用的工具。第三页填写服务器名称并保存。使用已有名称会替换对应配置。HA 执行工具，并将结果交给模型生成回复。
+在语音模型服务下点击 **添加 MCP**。第一页填写连接信息，第二页勾选发现的工具，第三页填写名称。现有连接通过对应 MCP 子条目的 **编辑 MCP** 或 **删除** 管理。原生实体编辑器仍只编辑实体的名称、图标等属性；MCP 地址和认证在子条目中编辑。
 
 直连支持 `streamable_http`（默认）和 `sse`。认证支持 `none`、`bearer`、`api_key` 和 `basic`。带凭据的直连端点使用 HTTPS。
 
 OAuth 服务先在 HA 的「设备与服务」中添加 [Model Context Protocol Client](https://www.home-assistant.io/integrations/mcp/) 并完成授权。随后在插件中选择 `ha_api`，将 HA 注册的 MCP 工具集 ID 填入端点。手动添加的集成使用 `mcp-<配置条目 ID>`。HA 负责令牌刷新和重新授权。
 
-每个语音 MCP 服务显示为语音模型的子设备，包含连通性诊断和 **Allow unauthenticated voice calls** 开关。开关默认关闭，替换服务器配置后也需要重新开启。开启后，免认证语音会话可使用服务器的凭据调用已勾选的工具。关闭会结束现有语音连接。连通性诊断检查所选工具是否可用。使用本机 HA MCP Server 时，可选择其 **Device control** HTTPS 地址和相应凭据。[HA MCP Server 文档](https://www.home-assistant.io/integrations/mcp_server/)
+每个 MCP 子条目拥有独立的服务设备，关联到语音模型设备，并包含连通性诊断和 **Allow unauthenticated voice calls** 开关。开关默认关闭，编辑服务器配置后也需要重新开启。开启后，免认证语音会话可使用服务器的凭据调用已勾选的工具。关闭会结束该模型的语音连接。连通性诊断检查所选工具是否可用。使用本机 HA MCP Server 时，可选择其 **Device control** HTTPS 地址和相应凭据。[HA MCP Server 文档](https://www.home-assistant.io/integrations/mcp_server/)
 
 ## 原生 Assist 兼容性
 
