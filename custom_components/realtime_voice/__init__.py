@@ -15,7 +15,7 @@ from homeassistant.helpers import device_registry as dr
 
 from .mcp_config import MCP_SERVERS_SCHEMA
 from .providers import PROVIDERS, Settings
-from .text_chat import TEXT_ENDPOINTS
+from .text_protocols import TEXT_ENDPOINTS, default_text_protocol
 from .websocket import VoiceSettings, VoiceSocketView, VoiceStatusView, VoiceWebView
 
 DOMAIN = "realtime_voice"
@@ -27,6 +27,14 @@ DEFAULT_PROMPT = (
 )
 PLATFORMS = ["conversation", "binary_sensor", "switch"]
 def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
+    provider = data["provider"]
+    if data["kind"] == "voice":
+        if provider not in PROVIDERS or "protocol" in data:
+            raise vol.Invalid("Invalid realtime provider", path=["provider"])
+    else:
+        protocol = data.get("protocol", default_text_protocol(provider))
+        if provider not in TEXT_ENDPOINTS[protocol]:
+            raise vol.Invalid("Invalid text provider or protocol", path=["provider"])
     if "endpoint" not in data:
         return data
     try:
@@ -44,8 +52,11 @@ def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
 
 MODEL_SCHEMA = vol.All(vol.Schema({
     vol.Required("kind"): vol.In(("voice", "text")),
-    vol.Required("provider"): vol.In(PROVIDERS),
+    vol.Required("provider"): str,
     vol.Required("model"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("model_name"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("alias"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("protocol"): vol.In(TEXT_ENDPOINTS),
     vol.Required("api_key"): vol.All(str, vol.Length(min=1)),
     vol.Optional("endpoint"): str,
     vol.Optional("voice"): vol.All(str, vol.Length(min=1)),
@@ -72,7 +83,7 @@ OPTIONS_SCHEMA = vol.All(vol.Schema({
     ),
     vol.Optional("active_provider"): vol.In(PROVIDERS),
     vol.Optional("text_chat"): vol.Schema({
-        vol.Required("provider"): vol.In(TEXT_ENDPOINTS),
+        vol.Required("provider"): vol.In({provider for endpoints in TEXT_ENDPOINTS.values() for provider in endpoints}),
         vol.Required("model"): vol.All(str, vol.Length(min=1)),
         vol.Required("api_key"): vol.All(str, vol.Length(min=1)),
         vol.Optional("llm_apis", default=list): [str],
@@ -129,7 +140,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     parent = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"{entry.entry_id}_voice")},
-        name=entry.title, model=provider.settings.model, entry_type=dr.DeviceEntryType.SERVICE,
+        name=entry.title, model=options.get("model_name", options["model"]),
+        model_id=options["model"], entry_type=dr.DeviceEntryType.SERVICE,
     )
     servers = {subentry.subentry_id: dict(subentry.data)
                for subentry in entry.get_subentries_of_type("mcp")}
@@ -195,7 +207,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def model_title(data: dict[str, Any]) -> str:
-    return f"{data['model']} ({data['kind'].title()})"
+    return data.get("alias") or f"{data.get('model_name', data['model'])} ({data['kind'].title()})"
 
 
 def legacy_models(options: dict[str, Any]) -> list[dict[str, Any]]:

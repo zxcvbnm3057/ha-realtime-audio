@@ -39,7 +39,8 @@ class TextAgent(conversation.ConversationEntity):
         self._attr_unique_id = f"{entry_id}_text"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._attr_unique_id)}, name=title,
-            model=settings["model"], manufacturer=settings["provider"], entry_type=DeviceEntryType.SERVICE,
+            model=settings.get("model_name", settings["model"]), model_id=settings["model"],
+            manufacturer=settings["provider"], entry_type=DeviceEntryType.SERVICE,
         )
         if settings["llm_apis"]:
             self._attr_supported_features = conversation.ConversationEntityFeature.CONTROL
@@ -78,14 +79,15 @@ class TextAgent(conversation.ConversationEntity):
                 messages.append({"type": "function_call_output", "call_id": item.tool_call_id,
                                  "output": json_dumps(item.result.data)})
                 continue
+            if item.content:
+                messages.append({"role": item.role, "content": item.content})
             if isinstance(item, conversation.AssistantContent) and item.tool_calls:
                 messages.extend({"type": "function_call", "call_id": call.id, "name": call.tool_name,
                                  "arguments": json_dumps(call.tool_args)} for call in item.tool_calls)
-            if item.content:
-                messages.append({"role": item.role, "content": item.content})
         for _ in range(5):
             output = await respond(self.hass, self.settings, messages, tools)
             calls = []
+            call_items = []
             parts = []
             for item in output:
                 if item.get("type") == "message":
@@ -100,7 +102,7 @@ class TextAgent(conversation.ConversationEntity):
                         calls.append(llm.ToolInput(id=item["call_id"], tool_name=item["name"], tool_args=arguments))
                     except (KeyError, ValueError, TypeError) as exc:
                         raise ProviderError("invalid_text_tool_call") from exc
-                    messages.append({key: item[key] for key in ("type", "call_id", "name", "arguments")})
+                    call_items.append({key: item[key] for key in ("type", "call_id", "name", "arguments")})
             text = "\n".join(parts)
             if not calls:
                 if not text:
@@ -109,6 +111,9 @@ class TextAgent(conversation.ConversationEntity):
                 return text
             if not api:
                 raise ProviderError("unexpected_text_tool_call")
+            if text:
+                messages.append({"role": "assistant", "content": text})
+            messages.extend(call_items)
             async for result in chat_log.async_add_assistant_content(
                 conversation.AssistantContent(agent_id=self.entity_id, content=text or None, tool_calls=calls),
             ):

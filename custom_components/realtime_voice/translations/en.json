@@ -2,35 +2,37 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up Realtime Voice",
-        "description": "Add one independent voice or text model service.",
-        "data": {"kind": "Model type"}
+        "title": "Step 1 of 3: Choose a protocol",
+        "data": {"protocol": "Protocol"}
       },
-      "providers": {
-        "title": "Models and voice settings",
-        "description": "Leave the API key blank to keep it when the provider and endpoint stay unchanged.",
+      "reconfigure": {
+        "title": "Step 1 of 3: Choose a protocol",
+        "data": {"protocol": "Protocol"}
+      },
+      "vendor": {
+        "title": "Step 2 of 3: Choose a provider",
+        "data": {"provider": "Provider"}
+      },
+      "model_details": {
+        "title": "Step 3 of 3: Configure the model",
+        "description": "Leave the API key blank to keep the saved key when the protocol, provider, and endpoint stay unchanged.",
         "data": {
-          "active_provider": "Active provider",
-          "openai_api_key": "OpenAI API key",
-          "openai_model": "OpenAI model",
-          "openai_voice": "OpenAI voice",
-          "qwen_api_key": "Qwen API key",
-          "qwen_model": "Qwen model",
-          "qwen_voice": "Qwen voice",
+          "model_id": "Model ID sent to the API",
+          "model_name": "Model display name (optional)",
+          "alias": "Service alias (optional)",
+          "api_key": "API key",
+          "voice": "Voice",
           "instructions": "Assistant instructions",
-          "endpoint": "WebSocket endpoint (optional, wss://)",
+          "endpoint": "Full API endpoint (optional)",
+          "llm_apis": "Home Assistant AI tools",
           "conversation_idle_seconds": "Model reply timeout (seconds)"
         }
-      },
-      "text_model": {
-        "title": "Assist text model",
-        "description": "Select this conversation agent in your Assist assistant settings after saving. The AI tool sets are provided by Home Assistant and its integrations.",
-        "data": {"provider": "Provider", "model": "Text model", "api_key": "API key", "endpoint": "Responses API endpoint (optional, https://)", "llm_apis": "Home Assistant AI tools"}
       }
     },
     "error": {
       "missing_api_key": "Enter an API key for this provider.",
-      "invalid_endpoint": "Enter a valid HTTPS Responses API endpoint.",
+      "missing_model_id": "Enter the model ID used by the provider.",
+      "invalid_endpoint": "Enter a valid HTTPS endpoint for text or WSS endpoint for voice.",
       "invalid_settings": "Check the provider settings and enter a reply timeout between 5 and 600 seconds."
     },
     "create_entry": {
