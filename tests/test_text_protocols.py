@@ -20,7 +20,7 @@ class TextTransportTests(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(status=200, json=AsyncMock(side_effect=ValueError("private body")))
         await self.assert_transport_error(response, "text_provider_invalid_json")
 
-    async def test_responses_posts_complete_history_without_server_session(self):
+    async def test_responses_posts_complete_history_with_previous_response_id(self):
         history = [
             {"role": "system", "content": "Be concise."},
             {"role": "user", "content": "Is the lamp on?"},
@@ -31,17 +31,19 @@ class TextTransportTests(unittest.IsolatedAsyncioTestCase):
             {"role": "user", "content": "Which lamp?"},
         ]
         output = [{"type": "message", "content": [{"type": "output_text", "text": "The desk lamp."}]}]
-        response = SimpleNamespace(status=200, json=AsyncMock(return_value={"status": "completed", "output": output}))
+        response = SimpleNamespace(status=200, json=AsyncMock(return_value={
+            "status": "completed", "id": "resp_next", "output": output,
+        }))
         with self.mock_transport(response) as (transport, post):
             result = await transport.respond(None, {
                 "protocol": "responses", "endpoint": "https://proxy.example/responses",
                 "model": "example", "api_key": "test-key",
-            }, history, [])
-        self.assertEqual(result, output)
+            }, history, [], previous_response_id="resp_previous")
+        self.assertEqual(result, (output, "resp_next"))
         payload = post.call_args.kwargs["json"]
         self.assertEqual(payload["input"], history)
-        self.assertIs(payload["store"], False)
-        self.assertNotIn("previous_response_id", payload)
+        self.assertNotIn("store", payload)
+        self.assertEqual(payload["previous_response_id"], "resp_previous")
         self.assertNotIn("conversation", payload)
 
     @contextmanager
@@ -152,6 +154,6 @@ class TextProtocolTests(unittest.TestCase):
         tools = [{"type": "function", "name": "get_state"}]
         payload = adapter.request("example", messages, tools)
         self.assertEqual(payload, {"model": "example", "input": messages, "tools": tools,
-                                   "store": False, "max_output_tokens": 2048})
+                                   "max_output_tokens": 2048})
         output = [{"type": "message", "content": [{"type": "output_text", "text": "Hi"}]}]
         self.assertEqual(adapter.output({"status": "completed", "output": output}), output)

@@ -14,7 +14,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .bridge import ClientError, MAX_FRAME_BYTES, VoiceBridge, json_object
+from .bridge import ClientError, END_TOOL, MAX_FRAME_BYTES, VoiceBridge, json_object
 from .connection import connect
 from .providers import Json, ProviderError, QwenRealtime, RealtimeProvider
 from .tools import prepare_tools
@@ -139,6 +139,7 @@ class VoiceSocketView(HomeAssistantView):
             async with asyncio.timeout(30 * 60):
                 self.sockets[ws] = model_id
                 await self._run(ws, model_id, settings, provider, start)
+            await ws.close()
             return ws
         except ClientError as exc:
             code = str(exc)
@@ -176,10 +177,19 @@ class VoiceSocketView(HomeAssistantView):
         )
         if ws.closed or self.models.get(model_id) is not settings or not settings.enabled:
             return
+        tools.append(END_TOOL)
+        names = [tool["name"] for tool in tools]
+        instructions += (
+            "\nThe only callable functions for this session are: " + ", ".join(names) + ". "
+            "If asked what tools are available, list these exact names. Use structured function calls. "
+            "Never print or speak <invoke> or <function> markup. If a tool is unavailable, say so. "
+            "If the user explicitly wants to end the voice session, call end_conversation. "
+            "When it returns ending=true, speak a brief goodbye without calling tools again."
+        )
         async with connect(self.hass, provider, instructions, tools, start["mode"]) as session:
             if ws.closed or self.models.get(model_id) is not settings or not settings.enabled:
                 return
-            await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le"})
+            await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le", "tools": names})
             bridge = VoiceBridge(session, start["input_rate"], start["mode"])
             await bridge.run(
                 _client_messages(ws), ws.send_json, ws.send_bytes, call_tool,

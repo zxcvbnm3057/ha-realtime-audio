@@ -14,20 +14,39 @@ function updateManualButton(state) {
 }
 
 function captions(state, event) {
-  if (event.type === 'user_text') {
+  if (event.type === 'user_text_discard') {
+    state.inputs.get(event.item_id)?.remove();
+    state.inputs.delete(event.item_id);
+    state.earlyText.delete(event.item_id);
+    state.committedInputs.delete(event.item_id);
+  } else if (event.type === 'user_text_partial') {
+    if (state.earlyText.has(event.item_id)) return;
+    let line = state.inputs.get(event.item_id);
+    if (!line) {
+      line = document.createTextNode('');
+      get('transcript').append(line);
+      state.inputs.set(event.item_id, line);
+    }
+    line.textContent = `你：${event.text || '…'}\n`;
+  } else if (event.type === 'user_text') {
     const line = state.inputs.get(event.item_id);
     if (line) {
       line.textContent = `你：${event.text || '（转写不可用）'}\n`;
-      state.inputs.delete(event.item_id);
+      if (state.committedInputs.delete(event.item_id)) state.inputs.delete(event.item_id);
+      else state.earlyText.set(event.item_id, event.text);
     } else {
       state.earlyText.set(event.item_id, event.text);
     }
   } else if (event.type === 'input_committed') {
-    const line = document.createTextNode('你：…\n');
-    get('transcript').append(line);
+    state.committedInputs.add(event.item_id);
+    const existing = state.inputs.get(event.item_id);
+    const line = existing || document.createTextNode('你：…\n');
+    if (!existing) get('transcript').append(line);
     if (state.earlyText.has(event.item_id)) {
       line.textContent = `你：${state.earlyText.get(event.item_id) || '（转写不可用）'}\n`;
       state.earlyText.delete(event.item_id);
+      state.inputs.delete(event.item_id);
+      state.committedInputs.delete(event.item_id);
     } else {
       state.inputs.set(event.item_id, line);
     }
@@ -77,6 +96,7 @@ function clearAudio(state) {
 function disconnect(state, message) {
   if (!state || current !== state) return;
   current = undefined;
+  clearTimeout(state.finishTimer);
   clearAudio(state);
   state.ws?.close();
   state.stream?.getTracks().forEach((track) => track.stop());
@@ -97,23 +117,47 @@ function play(state, data) {
   source.buffer = buffer;
   source.connect(state.context.destination);
   state.playing.add(source);
-  source.onended = () => state.playing.delete(source);
+  source.onended = () => {
+    state.playing.delete(source);
+    finishPlayback(state);
+  };
   const time = Math.max(state.nextTime, state.context.currentTime + 0.02);
   state.audioItem?.chunks.push({ start: time, duration: buffer.duration });
   source.start(time);
   state.nextTime = time + buffer.duration;
 }
 
+function finishPlayback(state) {
+  if (current !== state || !state.farewellReady || state.playing.size || state.playbackFinished) return;
+  state.playbackFinished = true;
+  const timestamp = state.context.getOutputTimestamp?.();
+  const audibleTime = timestamp?.contextTime;
+  const delay = audibleTime > 0
+    ? Math.max(0, state.nextTime - audibleTime)
+    : (state.context.baseLatency || 0) + (state.context.outputLatency || 0);
+  state.finishTimer = setTimeout(() => {
+    if (current === state && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: 'playback_finished' }));
+    }
+  }, delay * 1000);
+}
+
 connect.onclick = async () => {
   const state = {
     mode: mode.value, playing: new Set(), nextTime: 0,
-    inputs: new Map(), earlyText: new Map(), replies: new Map(), awaitingReply: false,
+    inputs: new Map(), committedInputs: new Set(), earlyText: new Map(), replies: new Map(), awaitingReply: false,
   };
   current = state;
   mode.disabled = provider.disabled = refreshModels.disabled = connect.disabled = true;
   get('transcript').textContent = '';
   status.textContent = '正在连接';
   try {
+    if (!window.isSecureContext) {
+      throw new Error('麦克风需要安全连接，请用 HTTPS 打开 Home Assistant');
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('当前浏览器或内嵌页面无法访问麦克风，请用系统浏览器打开语音页');
+    }
     state.context = new AudioContext();
     await state.context.resume();
     state.stream = await navigator.mediaDevices.getUserMedia({
@@ -140,7 +184,7 @@ connect.onclick = async () => {
     ws.onclose = () => disconnect(state, state.closeMessage || '连接已关闭');
     ws.onerror = () => disconnect(state, 'WebSocket 连接失败');
     state.capture.port.onmessage = ({ data }) => {
-      if (current !== state || ws.readyState !== WebSocket.OPEN) return;
+      if (current !== state || state.ending || ws.readyState !== WebSocket.OPEN) return;
       if (data === null) {
         if (state.commitPending) {
           state.commitPending = false;
@@ -159,12 +203,26 @@ connect.onclick = async () => {
       captions(state, event);
       if (event.type === 'ready') {
         state.outputRate = event.output_rate;
+        get('tools').textContent = (event.tools || []).join(', ');
         if (state.mode === 'manual') {
           updateManualButton(state);
           status.textContent = '已连接';
         } else {
           state.capture.port.postMessage(true);
           status.textContent = '已连接 · 自动轮次';
+        }
+      } else if (event.type === 'tool_result') {
+        get('transcript').append(`工具：${event.name} · ${event.ok ? '成功' : '失败'}\n`);
+      } else if (event.type === 'session_ending' || event.type === 'session_ended') {
+        state.ending = true;
+        state.capture.port.postMessage(false);
+        state.stream.getTracks().forEach(track => track.stop());
+        speak.disabled = true;
+        status.textContent = '正在结束对话';
+        if (event.type === 'session_ended') {
+          state.farewellReady = true;
+          state.closeMessage = '对话已结束';
+          finishPlayback(state);
         }
       } else if (event.type === 'audio_item') {
         state.audioItem = { id: event.item_id, index: event.content_index, chunks: [] };
@@ -190,9 +248,12 @@ connect.onclick = async () => {
     };
     stop.disabled = false;
   } catch (error) {
-    disconnect(state, error.constraint === 'echoCancellation'
+    const message = error.constraint === 'echoCancellation'
       ? '当前浏览器或麦克风无法启用回声消除'
-      : error.message);
+      : error.name === 'NotAllowedError'
+        ? '无法访问麦克风，请检查浏览器的站点权限；使用侧边栏时也可直接打开 /realtime_voice'
+        : error.message;
+    disconnect(state, message);
   }
 };
 

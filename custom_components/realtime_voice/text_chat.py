@@ -11,10 +11,15 @@ from .providers import Json, ProviderError
 from .text_protocols import TEXT_PROTOCOLS
 
 
-async def respond(hass: HomeAssistant, settings: Json, messages: list[Json], tools: list[Json]) -> list[Json]:
+async def respond(
+    hass: HomeAssistant, settings: Json, messages: list[Json], tools: list[Json],
+    *, previous_response_id: str | None = None,
+) -> tuple[list[Json], str | None]:
     protocol = settings["protocol"]
     adapter = TEXT_PROTOCOLS[protocol]
     payload = adapter.request(settings["model"], messages, tools)
+    if protocol == "responses" and previous_response_id:
+        payload["previous_response_id"] = previous_response_id
     if settings.get("disable_thinking"):
         payload["thinking"] = {"type": "disabled"}
     try:
@@ -37,4 +42,5 @@ async def respond(hass: HomeAssistant, settings: Json, messages: list[Json], too
         raise ProviderError(f"text_provider_connection_error type={type(exc).__name__}") from exc
     if not isinstance(result, dict):
         raise ProviderError("invalid_text_provider_reply")
-    return adapter.output(result)
+    response_id = result.get("id") if protocol == "responses" else None
+    return adapter.output(result), response_id if isinstance(response_id, str) and response_id else None

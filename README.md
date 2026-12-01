@@ -16,6 +16,8 @@
 
 集成加载后，从 HA 侧边栏打开 **Realtime Voice**，也可以直接访问 HA HTTPS 地址下的 `/realtime_voice`。页面仅支持语音对话，字幕用于显示转写和回复。点击「连接」即可开始。浏览器需授予麦克风权限并启用回声消除。
 
+如果网页提示麦克风需要安全连接，请使用浏览器信任的 HTTPS 地址。以普通 `http://` 访问 HA 局域网 IP 时，浏览器通常不会提供 `getUserMedia`。如果内嵌页面无法访问麦克风，可在系统浏览器直接打开 `/realtime_voice` 并检查站点权限。
+
 语音模型显示为服务设备，由 **Allow voice chat** 开关控制入口。开启时，任何可访问此入口的客户端均可使用配置的模型额度，同一时刻限一个连接。
 
 网页在连接前选择语音模型。独立客户端可从 `GET /api/realtime_voice/status` 获取 `models` 列表，再直连 `/api/realtime_voice/ws`。首帧格式如下。
@@ -26,7 +28,13 @@
 
 收到 `ready` 后，以二进制帧发送单声道 PCM16LE。`manual` 模式用 `{"type":"commit"}` 提交一轮；`vad` 和千问专用的 `smart_turn_v2` 持续发送真实采集音频，由模型判断轮次。回复音频以二进制 PCM16LE 帧返回，采样率见 `ready.output_rate`。同一连接内保留模型上下文。自定义客户端应在收到 `clear_audio` 后清空本机播放缓冲，并在采集设备侧启用回声消除。字幕可用 `input_committed` 和 `user_text` 的 `item_id` 配对，助手字幕按 `response_id` 汇总。
 
+千问的输入转写在说话时通过 `user_text_partial` 更新，随后用 `user_text` 替换为最终字幕。被语义轮次判定无效的临时字幕通过 `user_text_discard` 移除。
+
 `conversation_idle_seconds` 默认 60 秒，从连接就绪开始计时，每段非空模型回复音频刷新时限。到期时服务端发送 `model_reply_timeout` 并结束 WebSocket 会话。
+
+语音页显示已发送给模型的工具名，以及结构化调用的执行状态。只有协议层的函数调用事件可以触发工具。字幕中的 `<invoke>` 或 `<function>` 只是模型输出。MCP 工具须先在对应服务上启用调用开关，修改设置后重新连接。
+
+说「结束对话」可触发内置 `end_conversation` 工具。服务端发送 `session_ending` 后停止接收录音；收到模型告别轮次的音频和 `session_ended` 后，客户端播完缓存音频并发送 `{"type":"playback_finished"}`，服务端随即关闭连接。
 
 OpenAI Realtime 被打断时，网页会报告实际播放进度，以便服务端从对话上下文裁掉未播出的音频。自定义客户端可在带音频项信息的 `clear_audio` 后发送 `playback_interrupted`，包含 `item_id`、`content_index` 和已播放的 `audio_end_ms`。
 
@@ -34,7 +42,7 @@ OpenAI Realtime 被打断时，网页会报告实际播放进度，以便服务�
 
 添加集成时选择 **Responses** 或 **Chat Completions**，不需要选择厂商。插件将密钥作为 Bearer Token，直接向填写的完整地址发送请求，不追加路径。保存后，在 **设置 → 语音助手** 中选择对应模型的 `conversation` 实体作为对话代理，并按需配置 HA AI 工具集。
 
-两种协议每次请求都发送当前 HA 会话保留的聊天记录，包括用户消息、助手回复及工具调用和结果。Responses 将历史放在 `input` 中，设置 `store: false`，不依赖 `previous_response_id` 或服务端会话。
+两种协议每次请求都发送当前 HA 会话保留的聊天记录，包括用户消息、助手回复及工具调用和结果。Responses 在 `input` 中携带完整历史，有上一次响应 ID 时同时发送 `previous_response_id`。`store` 及两种上下文如何合并由服务端决定。
 
 | 协议 | 完整地址示例 |
 | --- | --- |

@@ -136,6 +136,17 @@ class QwenRealtime(RealtimeProvider):
     audio_event = "response.audio.delta"
     transcript_event = "response.audio_transcript.delta"
 
+    def parse(self, message: Json) -> Event | None:
+        if message.get("type") == "conversation.item.input_audio_transcription.delta":
+            return Event("user_text_partial", message.get("text", "") + message.get("stash", ""),
+                         item_id=message["item_id"])
+        if message.get("type") == "input_audio_buffer.speech_stopped" and message.get("reason") == "turn_invalid":
+            return Event("user_text_discard", item_id=message["item_id"])
+        if message.get("type") == "response.function_call_arguments.done":
+            call = ToolCall(message["call_id"], message["name"], message["arguments"])
+            return Event("tool_arguments_done", (call,), message["response_id"])
+        return super().parse(message)
+
     def session(self, instructions: str, tools: list[Json], mode: str) -> Json:
         turn_type = {"vad": "server_vad", "smart_turn_v2": "smart_turn_v2"}.get(mode)
         return {

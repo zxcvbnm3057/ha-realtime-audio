@@ -10,6 +10,12 @@ from .providers import Json, OpenAIRealtime, ProviderError, RealtimeSession, Too
 MIN_INPUT_MS = 100
 MAX_FRAME_BYTES = 65536
 MAX_TOOL_CALLS = 32
+END_TOOL_NAME = "end_conversation"
+END_TOOL = {
+    "name": END_TOOL_NAME,
+    "description": "End this voice session when the user explicitly asks to stop or says goodbye.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+}
 
 
 class ClientError(Exception):
@@ -42,6 +48,8 @@ class VoiceBridge:
         audio_item: tuple[str, int] | None = None
         audio_bytes = 0
         pending_truncation: tuple[str, int, int] | None = None
+        ending = False
+        farewell_ready = False
 
         async def clear_audio() -> None:
             nonlocal audio_item, pending_truncation
@@ -60,6 +68,8 @@ class VoiceBridge:
                 if isinstance(message, bytes):
                     if not message or len(message) % 2 or len(message) > MAX_FRAME_BYTES:
                         raise ClientError("invalid_audio_frame")
+                    if ending:
+                        continue
                     if self.mode == "manual" and self.busy:
                         await send_json({"type": "error", "code": "response_in_progress"})
                         continue
@@ -69,6 +79,10 @@ class VoiceBridge:
                             self.buffered += len(data)
                     continue
                 command = message.get("type")
+                if ending:
+                    if command == "playback_finished" and farewell_ready:
+                        return
+                    continue
                 if command == "commit" and self.mode == "manual":
                     if self.busy or self.buffered < self.minimum_bytes:
                         code = "response_in_progress" if self.busy else "audio_too_short"
@@ -99,8 +113,9 @@ class VoiceBridge:
                     raise ClientError("invalid_command")
 
         async def download() -> None:
-            nonlocal audio_item, audio_bytes
+            nonlocal audio_item, audio_bytes, ending, farewell_ready
             seen: set[str] = set()
+            pending_calls: dict[str, dict[str, ToolCall]] = {}
             async for event in self.session.events():
                 if event.kind == "audio" and isinstance(event.data, bytes) and event.data:
                     now = loop.time()
@@ -119,16 +134,22 @@ class VoiceBridge:
                                                  "content_index": event.content_index})
                             audio_bytes += len(event.data)
                         await send_audio(event.data)
-                elif event.kind in ("user_text", "assistant_text"):
+                elif event.kind in ("user_text", "user_text_partial", "assistant_text"):
                     if event.response_id not in self.interrupted:
                         await send_json({"type": event.kind, "text": event.data,
                                          "response_id": event.response_id, "item_id": event.item_id})
-                elif event.kind == "input_committed":
+                elif event.kind in ("input_committed", "user_text_discard"):
                     await send_json({"type": event.kind, "item_id": event.item_id})
                 elif event.kind == "response_started":
                     self.active_response = event.response_id
                     await send_json({"type": event.kind, "response_id": event.response_id})
-                elif event.kind == "speech_started":
+                elif event.kind == "tool_arguments_done" and isinstance(event.data, tuple):
+                    staged = pending_calls.setdefault(event.response_id, {})
+                    for call in event.data:
+                        staged[call.call_id] = call
+                    if len(staged) > MAX_TOOL_CALLS:
+                        raise ProviderError("tool_call_limit_or_duplicate")
+                elif event.kind == "speech_started" and not ending:
                     if self.active_response:
                         self.interrupted.add(self.active_response)
                     if self.last_audio_response:
@@ -142,6 +163,12 @@ class VoiceBridge:
                         self.active_response = ""
                     interrupted = event.response_id in self.interrupted
                     self.interrupted.discard(event.response_id)
+                    calls = pending_calls.pop(event.response_id, {})
+                    if ending:
+                        farewell_ready = True
+                        timeout.reschedule(loop.time() + 120)
+                        await send_json({"type": "session_ended"})
+                        await asyncio.Future()
                     if interrupted or event.kind == "cancelled":
                         if self.last_audio_response == event.response_id:
                             self.last_audio_response = ""
@@ -151,13 +178,32 @@ class VoiceBridge:
                         await send_json({"type": "turn_done", "status": "cancelled",
                                          "response_id": event.response_id})
                         continue
-                    if isinstance(event.data, tuple) and event.data:
-                        results = []
+                    if isinstance(event.data, tuple):
                         for call in event.data:
+                            calls[call.call_id] = call
+                    if calls:
+                        results = []
+                        end_requested = any(
+                            call.name == END_TOOL_NAME and _valid_end_arguments(call.arguments)
+                            for call in calls.values()
+                        )
+                        for call in calls.values():
                             if call.call_id in seen or len(seen) >= MAX_TOOL_CALLS:
                                 raise ProviderError("tool_call_limit_or_duplicate")
                             seen.add(call.call_id)
-                            results.append((call.call_id, await call_tool(call)))
+                            if call.name == END_TOOL_NAME:
+                                result = ({"ending": True, "instruction": "Say one brief audible goodbye now, without calling tools."}
+                                          if _valid_end_arguments(call.arguments) else {"error": "invalid_arguments"})
+                            elif end_requested:
+                                result = {"error": "session_ending"}
+                            else:
+                                result = await call_tool(call)
+                            await send_json({"type": "tool_result", "name": call.name,
+                                             "ok": not bool(result.get("error"))})
+                            results.append((call.call_id, result))
+                        if end_requested:
+                            ending = True
+                            await send_json({"type": "session_ending"})
                         await send_json({"type": "response_done", "response_id": event.response_id})
                         await self.session.tool_results(results)
                         continue
@@ -189,3 +235,10 @@ def json_object(data: str) -> Json:
     if not isinstance(result, dict):
         raise ClientError("expected_json_object")
     return result
+
+
+def _valid_end_arguments(data: str) -> bool:
+    try:
+        return json_object(data) == {}
+    except ClientError:
+        return False

@@ -25,7 +25,8 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ResponsesHistory:
-    agent_id: str
+    source: tuple[str, str, str] = field(repr=False)
+    response_id: str | None
     items: list[Json] = field(repr=False)
 
 
@@ -86,22 +87,31 @@ class TextAgent(conversation.ConversationEntity):
                      for tool in api.tools]
         allowed_tools = {tool["name"] for tool in tools}
         responses = self.settings["protocol"] == "responses"
+        source = (self.entity_id, self.settings["endpoint"], self.settings["model"])
+        previous_response_id = None
         for item in chat_log.content:
             if isinstance(item, conversation.ToolResultContent):
                 messages.append({"type": "function_call_output", "call_id": item.tool_call_id,
                                  "output": json_dumps(item.result.data)})
                 continue
-            if (responses and isinstance(item, conversation.AssistantContent)
-                    and isinstance(item.native, ResponsesHistory) and item.native.agent_id == self.entity_id):
-                messages.extend(item.native.items)
-                continue
+            if responses and isinstance(item, conversation.AssistantContent):
+                native = item.native
+                if isinstance(native, ResponsesHistory) and native.source == source:
+                    previous_response_id = native.response_id
+                    if native.items:
+                        messages.extend(native.items)
+                        continue
+                else:
+                    previous_response_id = None
             if item.content:
                 messages.append({"role": item.role, "content": item.content})
             if isinstance(item, conversation.AssistantContent) and item.tool_calls:
                 messages.extend({"type": "function_call", "call_id": call.id, "name": call.tool_name,
                                  "arguments": json_dumps(call.tool_args)} for call in item.tool_calls)
         for _ in range(5):
-            output = await respond(self.hass, self.settings, messages, tools)
+            output, previous_response_id = await respond(
+                self.hass, self.settings, messages, tools, previous_response_id=previous_response_id,
+            )
             calls = []
             call_items = []
             parts = []
@@ -121,10 +131,11 @@ class TextAgent(conversation.ConversationEntity):
                     call_items.append({key: item[key] for key in ("type", "call_id", "name", "arguments")})
             text = "\n".join(parts)
             native = None
-            if responses and any(item.get("type") == "reasoning" for item in output):
-                native = ResponsesHistory(self.entity_id, [
+            if responses:
+                items = [
                     item for item in output if item.get("type") in ("reasoning", "message", "function_call")
-                ])
+                ] if any(item.get("type") == "reasoning" for item in output) else []
+                native = ResponsesHistory(source, previous_response_id, items)
             if not calls:
                 if not text:
                     raise ProviderError("empty_text_reply")
@@ -134,7 +145,7 @@ class TextAgent(conversation.ConversationEntity):
                 return text
             if not api:
                 raise ProviderError("unexpected_text_tool_call")
-            if native is not None:
+            if native is not None and native.items:
                 messages.extend(native.items)
             else:
                 if text:

@@ -17,8 +17,7 @@ class TextProtocol(ABC):
 
 class ResponsesProtocol(TextProtocol):
     def request(self, model: str, messages: list[Json], tools: list[Json]) -> Json:
-        return {"model": model, "input": messages, "tools": tools,
-                "store": False, "max_output_tokens": 2048}
+        return {"model": model, "input": messages, "tools": tools, "max_output_tokens": 2048}
 
     def output(self, result: Json) -> list[Json]:
         if result.get("status") != "completed" or not isinstance(result.get("output"), list):

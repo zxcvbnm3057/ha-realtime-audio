@@ -26,6 +26,50 @@ class ModelEndpointTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_qwen_structured_end_call_ignores_markup_and_waits_for_playback(self):
+        ending = asyncio.Event()
+        drained = asyncio.Event()
+        output = []
+
+        async def incoming():
+            await ending.wait()
+            yield b"\x01\x02"
+            await drained.wait()
+            yield {"type": "playback_finished"}
+
+        async def upstream():
+            yield {"type": "response.audio_transcript.delta", "response_id": "r1", "delta": '<invoke name="climate.turn_on">{}</invoke>'}
+            yield {"type": "response.function_call_arguments.done", "response_id": "r1", "call_id": "c1",
+                   "name": "end_conversation", "arguments": "{}"}
+            yield {"type": "response.done", "response": {"id": "r1", "status": "completed", "output": []}}
+            yield {"type": "response.audio.delta", "response_id": "r2", "delta": "AQI="}
+            yield {"type": "response.done", "response": {"id": "r2", "status": "completed"}}
+
+        async def record(message):
+            output.append(message)
+            if isinstance(message, dict):
+                if message["type"] == "session_ending":
+                    ending.set()
+                elif message["type"] == "session_ended":
+                    self.assertIn(b"\x01\x02", output)
+                    drained.set()
+
+        async def unexpected(_):
+            self.fail("No external tool should run")
+
+        provider = providers.QwenRealtime(providers.Settings("test", "qwen", "voice"))
+        self.assertEqual(provider.session("test", [bridge.END_TOOL], "smart_turn_v2")["tools"], [
+            {"type": "function", "function": bridge.END_TOOL},
+        ])
+        session = providers.RealtimeSession(provider, record, upstream())
+        await bridge.VoiceBridge(session, 16000, "smart_turn_v2").run(incoming(), record, record, unexpected, 1)
+        wire_items = [item["item"] for item in output if isinstance(item, dict) and item["type"] == "conversation.item.create"]
+        self.assertEqual(len(wire_items), 1)
+        self.assertEqual(wire_items[0]["call_id"], "c1")
+        self.assertTrue(bridge.json_object(wire_items[0]["output"])["ending"])
+        self.assertTrue(drained.is_set())
+        self.assertFalse(any(isinstance(item, dict) and item["type"] == "input_audio_buffer.append" for item in output))
+
     async def test_openai_barge_in_truncates_to_client_playback_position(self):
         interrupted = asyncio.Event()
         truncated = asyncio.Event()
@@ -69,6 +113,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
         async def upstream():
             for event in (
+                {"type": "conversation.item.input_audio_transcription.delta", "item_id": "u1", "text": "he", "stash": "llo"},
                 {"type": "input_audio_buffer.committed", "item_id": "u1"},
                 {"type": "response.created", "response": {"id": "old"}},
                 {"type": "response.audio.delta", "response_id": "old", "delta": "AQI="},
@@ -99,6 +144,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             [b"\x01\x02", {"type": "clear_audio"}, b"\x03\x04"],
         )
         self.assertIn({"type": "input_committed", "item_id": "u1"}, output)
+        self.assertLess(output.index({"type": "user_text_partial", "text": "hello", "response_id": "", "item_id": "u1"}),
+                        output.index({"type": "input_committed", "item_id": "u1"}))
         self.assertIn({"type": "user_text", "text": "hello", "response_id": "", "item_id": "u1"}, output)
 
     async def test_input_and_text_do_not_extend_model_deadline(self):
@@ -172,11 +219,12 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(deadlines[2], deadlines[1])
         self.assertGreaterEqual(deadlines[1], deadlines[0])
         self.assertEqual(sent[0], {"type": "input_audio_buffer.append", "audio": "AAA="})
-        self.assertEqual(sent[1], {"type": "response_done", "response_id": "r1"})
-        self.assertEqual(sent[2], {"type": "conversation.item.create", "item": {
+        self.assertEqual(sent[1], {"type": "tool_result", "name": "lamp", "ok": True})
+        self.assertEqual(sent[2], {"type": "response_done", "response_id": "r1"})
+        self.assertEqual(sent[3], {"type": "conversation.item.create", "item": {
             "type": "function_call_output", "call_id": "c1", "output": '{"ok": true}',
         }})
-        self.assertEqual(sent[3:], [
+        self.assertEqual(sent[4:], [
             {"type": "response.create"},
             b"\x01\x02", b"\x03\x04",
         ])
