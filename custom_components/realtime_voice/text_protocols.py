@@ -72,14 +72,29 @@ class ChatCompletionsProtocol(TextProtocol):
 
 
 TEXT_PROTOCOLS = {"responses": ResponsesProtocol(), "chat_completions": ChatCompletionsProtocol()}
-TEXT_ENDPOINTS = {
+TEXT_PATHS = {"responses": "/responses", "chat_completions": "/chat/completions"}
+TEXT_BASES = {
     "responses": {
-        "openai": "https://api.openai.com/v1/responses",
-        "qwen": "https://maas.qianwenaiapi.com/compatible-mode/v1/responses",
+        "openai": "https://api.openai.com/v1",
+        "qwen": "https://maas.qianwenaiapi.com/compatible-mode/v1",
     },
-    "chat_completions": {"deepseek": "https://api.deepseek.com/chat/completions"},
+    "chat_completions": {"deepseek": "https://api.deepseek.com"},
 }
 
 
 def default_text_protocol(provider: str) -> str:
     return "chat_completions" if provider == "deepseek" else "responses"
+
+
+def migrate_text_settings(settings: Json) -> Json:
+    data = dict(settings)
+    provider = data.pop("provider")
+    protocol = data.setdefault("protocol", default_text_protocol(provider))
+    base = data.pop("api_base", None)
+    endpoint = data.get("endpoint")
+    if provider == "deepseek" and endpoint in ("https://api.deepseek.com", "https://api.deepseek.com/"):
+        endpoint = None
+    data["endpoint"] = endpoint or (base or TEXT_BASES[protocol][provider]).rstrip("/") + TEXT_PATHS[protocol]
+    if provider == "deepseek":
+        data["disable_thinking"] = True
+    return data

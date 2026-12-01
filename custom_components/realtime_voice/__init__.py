@@ -15,7 +15,7 @@ from homeassistant.helpers import device_registry as dr
 
 from .mcp_config import MCP_SERVERS_SCHEMA
 from .providers import PROVIDERS, Settings
-from .text_protocols import TEXT_ENDPOINTS, default_text_protocol
+from .text_protocols import TEXT_BASES, TEXT_PROTOCOLS, migrate_text_settings
 from .websocket import VoiceSettings, VoiceSocketView, VoiceStatusView, VoiceWebView
 
 DOMAIN = "realtime_voice"
@@ -27,14 +27,14 @@ DEFAULT_PROMPT = (
 )
 PLATFORMS = ["conversation", "binary_sensor", "switch"]
 def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
-    provider = data["provider"]
     if data["kind"] == "voice":
-        if provider not in PROVIDERS or "protocol" in data:
+        if data.get("provider") not in PROVIDERS or "protocol" in data:
             raise vol.Invalid("Invalid realtime provider", path=["provider"])
     else:
-        protocol = data.get("protocol", default_text_protocol(provider))
-        if provider not in TEXT_ENDPOINTS[protocol]:
-            raise vol.Invalid("Invalid text provider or protocol", path=["provider"])
+        if "protocol" not in data or "provider" in data:
+            raise vol.Invalid("Text models require a protocol", path=["protocol"])
+        if "endpoint" not in data:
+            raise vol.Invalid("Text models require a full endpoint", path=["endpoint"])
     if "endpoint" not in data:
         return data
     try:
@@ -47,18 +47,19 @@ def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
             return data
     except ValueError:
         pass
-    raise vol.Invalid("Invalid model endpoint", path=["endpoint"])
+    raise vol.Invalid("Invalid model URL", path=["endpoint"])
 
 
 MODEL_SCHEMA = vol.All(vol.Schema({
     vol.Required("kind"): vol.In(("voice", "text")),
-    vol.Required("provider"): str,
+    vol.Optional("provider"): str,
     vol.Required("model"): vol.All(str, vol.Length(min=1)),
     vol.Optional("model_name"): vol.All(str, vol.Length(min=1)),
     vol.Optional("alias"): vol.All(str, vol.Length(min=1)),
-    vol.Optional("protocol"): vol.In(TEXT_ENDPOINTS),
+    vol.Optional("protocol"): vol.In(TEXT_PROTOCOLS),
     vol.Required("api_key"): vol.All(str, vol.Length(min=1)),
     vol.Optional("endpoint"): str,
+    vol.Optional("disable_thinking"): bool,
     vol.Optional("voice"): vol.All(str, vol.Length(min=1)),
     vol.Optional("instructions", default=DEFAULT_PROMPT): str,
     vol.Optional("llm_apis", default=list): [str],
@@ -83,7 +84,7 @@ OPTIONS_SCHEMA = vol.All(vol.Schema({
     ),
     vol.Optional("active_provider"): vol.In(PROVIDERS),
     vol.Optional("text_chat"): vol.Schema({
-        vol.Required("provider"): vol.In({provider for endpoints in TEXT_ENDPOINTS.values() for provider in endpoints}),
+        vol.Required("provider"): vol.In({provider for endpoints in TEXT_BASES.values() for provider in endpoints}),
         vol.Required("model"): vol.All(str, vol.Length(min=1)),
         vol.Required("api_key"): vol.All(str, vol.Length(min=1)),
         vol.Optional("llm_apis", default=list): [str],
@@ -182,8 +183,10 @@ async def async_remove_config_entry_device(
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    if entry.version != 1:
-        return entry.version == 2
+    if entry.version == 4:
+        return True
+    if entry.version not in (1, 2, 3):
+        return False
     data = dict(entry.data)
     if "kind" not in data:
         legacy = OPTIONS_SCHEMA(data)
@@ -202,7 +205,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     "migration_id": f"{entry.entry_id}:{model['kind']}:{model['provider']}",
                 },
             ))
-    hass.config_entries.async_update_entry(entry, data=data, title=model_title(data), version=2)
+    if data.get("kind") == "text":
+        data = migrate_text_settings(data)
+    hass.config_entries.async_update_entry(entry, data=data, version=4)
     return True
 
 
@@ -221,5 +226,5 @@ def legacy_models(options: dict[str, Any]) -> list[dict[str, Any]]:
             "conversation_idle_seconds": options["conversation_idle_seconds"],
         }))
     if text := options.get("text_chat"):
-        models.append(MODEL_SCHEMA({"kind": "text", **text, "instructions": options["instructions"]}))
+        models.append(MODEL_SCHEMA({"kind": "text", **migrate_text_settings(text), "instructions": options["instructions"]}))
     return models

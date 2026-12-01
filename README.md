@@ -6,9 +6,9 @@
 
 1. 将 `custom_components/realtime_voice` 放入 HA 配置目录并重启 HA。
 2. 打开 **设置 → 设备与服务 → 添加集成**，搜索 **Realtime Voice**。
-3. 按 **通讯类型 → 厂商 → 模型与连接参数** 配置。模型 ID 用于 API 调用，模型显示名用于设备信息，服务别名用于 HA 条目和语音模型选择器。接口地址可留空以使用厂商默认值；自定义时填写完整地址（语音 `wss://`，文字 `https://`）。每次添加一个独立服务，可重复添加同一厂商的不同模型。
+3. 选择通讯类型。文字模型直接填写完整 HTTPS 地址、密钥和模型 ID；语音模型仍需选择厂商，WebSocket 地址留空时使用厂商默认值。模型显示名和服务别名均可选。
 
-后续可在各模型服务的菜单中选择 **重新配置**。通讯类型、厂商和接口地址均不变时，API Key 留空可保留原值。重新加载只会断开该模型的语音连接。旧版配置升级时会拆分为独立模型服务，原有 MCP 配置保留在原先启用的语音模型下。
+后续可在各模型服务的菜单中选择 **重新配置**。通讯类型、接口地址和语音厂商（如适用）不变时，API Key 留空可保留原值。重新加载只会断开该模型的语音连接。旧版配置升级时会拆分为独立模型服务，原有 MCP 配置保留在原先启用的语音模型下。
 
 已有的 `realtime_voice` YAML 配置会在没有集成条目时导入。看到新条目后可以删除旧 YAML 配置。
 
@@ -30,7 +30,15 @@
 
 ### Assist 文字模型
 
-添加集成时选择 **Responses**（OpenAI、千问）或 **Chat Completions**（DeepSeek，仅文字）。DeepSeek 默认接口为 `https://api.deepseek.com/chat/completions`，可使用 `deepseek-flash` 或 `deepseek-v4-pro`。插件从 HA 聊天记录构造每次请求的上下文。保存后，在 **设置 → 语音助手** 中选择对应模型的 `conversation` 实体作为对话代理，并按需配置 HA AI 工具集。
+添加集成时选择 **Responses** 或 **Chat Completions**，不需要选择厂商。插件将密钥作为 Bearer Token，直接向填写的完整地址发送请求，不追加路径。保存后，在 **设置 → 语音助手** 中选择对应模型的 `conversation` 实体作为对话代理，并按需配置 HA AI 工具集。
+
+| 协议 | 完整地址示例 |
+| --- | --- |
+| Chat Completions | `https://api.deepseek.com/chat/completions` |
+| Responses | `https://api.openai.com/v1/responses` |
+| Responses | `https://maas.qianwenaiapi.com/compatible-mode/v1/responses` |
+
+使用 DeepSeek 工具调用时，请开启「关闭思考（仅 DeepSeek 兼容接口）」。其他接口默认不发送此扩展参数。旧版文本配置在升级时转换为完整请求地址，已经保存的自定义完整地址保持不变。如果请求失败，请查看 HA 日志中的 `protocol` 和 `reason`。
 
 ## 外部 MCP 工具
 

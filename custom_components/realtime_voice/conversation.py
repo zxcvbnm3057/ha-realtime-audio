@@ -40,7 +40,7 @@ class TextAgent(conversation.ConversationEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._attr_unique_id)}, name=title,
             model=settings.get("model_name", settings["model"]), model_id=settings["model"],
-            manufacturer=settings["provider"], entry_type=DeviceEntryType.SERVICE,
+            entry_type=DeviceEntryType.SERVICE,
         )
         if settings["llm_apis"]:
             self._attr_supported_features = conversation.ConversationEntityFeature.CONTROL
@@ -60,7 +60,11 @@ class TextAgent(conversation.ConversationEntity):
             text = await self._generate(chat_log)
             response.async_set_speech(text)
         except (ProviderError, HomeAssistantError) as exc:
-            _LOGGER.warning("Assist text chat failed: %s", type(exc).__name__)
+            _LOGGER.warning(
+                "Assist text chat failed: protocol=%s reason=%s",
+                self.settings["protocol"],
+                str(exc) if isinstance(exc, ProviderError) else type(exc).__name__,
+            )
             response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, "Text model request failed")
         return conversation.ConversationResult(response, chat_log.conversation_id)
 

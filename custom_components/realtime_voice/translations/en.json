@@ -2,20 +2,20 @@
   "config": {
     "step": {
       "user": {
-        "title": "Step 1 of 3: Choose a protocol",
+        "title": "Choose a protocol",
         "data": {"protocol": "Protocol"}
       },
       "reconfigure": {
-        "title": "Step 1 of 3: Choose a protocol",
+        "title": "Choose a protocol",
         "data": {"protocol": "Protocol"}
       },
       "vendor": {
-        "title": "Step 2 of 3: Choose a provider",
+        "title": "Choose a voice provider",
         "data": {"provider": "Provider"}
       },
       "model_details": {
-        "title": "Step 3 of 3: Configure the model",
-        "description": "Leave the API key blank to keep the saved key when the protocol, provider, and endpoint stay unchanged.",
+        "title": "Configure the voice model",
+        "description": "Leave the WebSocket URL blank to use the provider default. Leave the API key blank to keep it when the provider and URL stay unchanged.",
         "data": {
           "model_id": "Model ID sent to the API",
           "model_name": "Model display name (optional)",
@@ -23,16 +23,32 @@
           "api_key": "API key",
           "voice": "Voice",
           "instructions": "Assistant instructions",
-          "endpoint": "Full API endpoint (optional)",
-          "llm_apis": "Home Assistant AI tools",
+          "endpoint": "Full WebSocket URL (optional)",
           "conversation_idle_seconds": "Model reply timeout (seconds)"
+        }
+      },
+      "text_model_details": {
+        "title": "Configure the text model",
+        "description": "Enter the full request URL. Leave the secret blank to keep it when the protocol and URL stay unchanged.",
+        "data": {
+          "model_id": "Model ID sent to the API",
+          "model_name": "Model display name (optional)",
+          "alias": "Service alias (optional)",
+          "api_key": "Secret (Bearer token)",
+          "instructions": "Assistant instructions",
+          "endpoint": "Full HTTPS endpoint",
+          "llm_apis": "Home Assistant AI tools",
+          "disable_thinking": "Disable thinking (DeepSeek-compatible endpoints only)"
+        },
+        "data_description": {
+          "disable_thinking": "Enable this for DeepSeek tool calls. Other endpoints may not accept this option."
         }
       }
     },
     "error": {
-      "missing_api_key": "Enter an API key for this provider.",
+      "missing_api_key": "Enter the secret for this endpoint.",
       "missing_model_id": "Enter the model ID used by the provider.",
-      "invalid_endpoint": "Enter a valid HTTPS endpoint for text or WSS endpoint for voice.",
+      "invalid_endpoint": "Enter a full HTTPS endpoint for text or a WSS endpoint for voice.",
       "invalid_settings": "Check the provider settings and enter a reply timeout between 5 and 600 seconds."
     },
     "create_entry": {

@@ -20,7 +20,7 @@ from . import DEFAULT_PROMPT, DOMAIN, MODEL_SCHEMA, OPTIONS_SCHEMA, legacy_model
 from .mcp_config import MCP_CONNECTION_SCHEMA, MCP_SERVERS_SCHEMA
 from .mcp_tools import ToolListError, iter_remote_tools, remote_session
 from .providers import PROVIDERS
-from .text_protocols import TEXT_ENDPOINTS, default_text_protocol
+from .text_protocols import TEXT_PROTOCOLS
 
 PASSWORD = TextSelector({"type": "password"})
 
@@ -28,7 +28,7 @@ PASSWORD = TextSelector({"type": "password"})
 class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up one model service per entry."""
 
-    VERSION = 2
+    VERSION = 4
 
     @classmethod
     def async_get_supported_subentry_types(cls, config_entry):
@@ -69,15 +69,16 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _protocol_form(self, step: str, user_input: dict[str, Any] | None) -> ConfigFlowResult:
         if user_input is not None:
             self._protocol = user_input["protocol"]
-            return await self.async_step_vendor()
+            if self._protocol == "realtime":
+                return await self.async_step_vendor()
+            return await self.async_step_model_details()
         saved = self._saved_model()
         labels = {"realtime": "Realtime WebSocket (Voice)", "responses": "Responses (Text)",
                   "chat_completions": "Chat Completions (Text)"}
         choices = list(labels)
         if saved:
-            choices = ["realtime"] if saved["kind"] == "voice" else list(TEXT_ENDPOINTS)
-        default = (saved.get("protocol", default_text_protocol(saved["provider"]))
-                   if saved.get("kind") == "text" else "realtime")
+            choices = ["realtime"] if saved["kind"] == "voice" else list(TEXT_PROTOCOLS)
+        default = saved.get("protocol", "realtime")
         return self.async_show_form(step_id=step, last_step=False, data_schema=p.Schema({
             p.Required("protocol", default=default): SelectSelector({"mode": "list", "options": [
                 {"value": protocol, "label": labels[protocol]} for protocol in choices
@@ -88,8 +89,8 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._provider = user_input["provider"]
             return await self.async_step_model_details()
-        providers = PROVIDERS if self._protocol == "realtime" else TEXT_ENDPOINTS[self._protocol]
-        labels = {"openai": "OpenAI", "qwen": "Qwen", "deepseek": "DeepSeek"}
+        providers = PROVIDERS
+        labels = {"openai": "OpenAI", "qwen": "Qwen"}
         saved_provider = self._saved_model().get("provider")
         default = saved_provider if saved_provider in providers else next(iter(providers))
         return self.async_show_form(step_id="vendor", last_step=False, data_schema=p.Schema({
@@ -102,31 +103,33 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry() if self.source == "reconfigure" else None
         saved = self._saved_model()
         voice = self._protocol == "realtime"
-        same_provider = saved.get("provider") == self._provider and (
-            voice or saved.get("protocol", default_text_protocol(self._provider)) == self._protocol
-        )
-        previous = saved if same_provider else {}
+        same_protocol = saved.get("provider") == self._provider if voice else saved.get("protocol") == self._protocol
+        previous = saved if same_protocol else {}
         values = user_input if user_input is not None else previous
         errors = {}
         if user_input is not None:
-            endpoint = values.get("endpoint", "").strip()
+            address = values.get("endpoint", "").strip()
             key = values.get("api_key", "").strip()
-            if not key and endpoint == previous.get("endpoint", ""):
+            same_address = address == previous.get("endpoint", "")
+            if not key and same_address:
                 key = previous.get("api_key", "")
             if not key:
                 errors["api_key"] = "missing_api_key"
             if not values["model_id"].strip():
                 errors["model_id"] = "missing_model_id"
             if not errors:
-                data = {"kind": "voice" if voice else "text", "provider": self._provider,
+                data = {"kind": "voice" if voice else "text",
                         "model": values["model_id"].strip(), "api_key": key,
                         "instructions": values["instructions"]}
                 data.update({field: value for field in ("endpoint", "model_name", "alias", "voice")
                              if (value := values.get(field, "").strip())})
                 if voice:
+                    data["provider"] = self._provider
                     data["conversation_idle_seconds"] = values["conversation_idle_seconds"]
                 else:
                     data.update(protocol=self._protocol, llm_apis=values.get("llm_apis", []))
+                    if self._protocol == "chat_completions" and values.get("disable_thinking"):
+                        data["disable_thinking"] = True
                 try:
                     data = MODEL_SCHEMA(data)
                 except vol.Invalid as exc:
@@ -141,13 +144,14 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
                         title=title, data=data, description=None if voice else "text",
                         description_placeholders={"chat_url": "/realtime-voice-chat"} if voice else None,
                     )
-        default_model = PROVIDERS[self._provider].model if voice else "deepseek-flash" if self._provider == "deepseek" else ""
+        default_model = PROVIDERS[self._provider].model if voice else ""
+        endpoint_marker = p.Optional if voice else p.Required
         fields = {
             p.Required("model_id", description={"suggested_value": values.get("model_id", previous.get("model", default_model))}): str,
             p.Optional("model_name", description={"suggested_value": values.get("model_name", "")}): str,
             p.Optional("alias", description={"suggested_value": values.get("alias", "")}): str,
             p.Optional("api_key"): PASSWORD,
-            p.Optional("endpoint", description={"suggested_value": values.get("endpoint", "")}): str,
+            endpoint_marker("endpoint", description={"suggested_value": values.get("endpoint", "")}): str,
             p.Required("instructions", default=values.get("instructions", saved.get("instructions", DEFAULT_PROMPT))):
                 TextSelector({"multiline": True}),
         }
@@ -155,13 +159,20 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
             fields[p.Optional("voice", description={"suggested_value": values.get("voice", PROVIDERS[self._provider].voice)})] = str
             fields[p.Required("conversation_idle_seconds", default=values.get("conversation_idle_seconds", 60))] = int
         else:
+            if self._protocol == "chat_completions":
+                fields[p.Optional("disable_thinking", default=values.get("disable_thinking", False))] = bool
             apis = [{"value": api.id, "label": api.name} for api in llm.async_get_apis(self.hass)]
             if apis:
                 fields[p.Optional("llm_apis", default=[
                     api_id for api_id in values.get("llm_apis", saved.get("llm_apis", []))
                     if any(api["value"] == api_id for api in apis)
                 ])] = SelectSelector({"options": apis, "multiple": True})
-        return self.async_show_form(step_id="model_details", errors=errors, data_schema=p.Schema(fields))
+        return self.async_show_form(
+            step_id="model_details" if voice else "text_model_details", errors=errors, data_schema=p.Schema(fields),
+        )
+
+    async def async_step_text_model_details(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self.async_step_model_details(user_input)
 
 class McpFlow(ConfigSubentryFlow):
     def __init__(self) -> None:
