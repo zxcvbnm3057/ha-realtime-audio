@@ -37,6 +37,7 @@ class Event:
     data: str | bytes | tuple[ToolCall, ...] = ""
     response_id: str = ""
     item_id: str = ""
+    content_index: int = 0
 
 
 class RealtimeProvider(ABC):
@@ -73,7 +74,8 @@ class RealtimeProvider(ABC):
             audio = b64decode(message["delta"], validate=True)
             if len(audio) % 2:
                 raise ProviderError("invalid_provider_audio")
-            return Event("audio", audio, message["response_id"])
+            return Event("audio", audio, message["response_id"], message.get("item_id", ""),
+                         message.get("content_index", 0))
         if kind == self.transcript_event:
             return Event("assistant_text", message["delta"], message["response_id"])
         if kind == "conversation.item.input_audio_transcription.completed":
@@ -197,6 +199,11 @@ class RealtimeSession:
     async def cancel(self) -> None:
         async with self._send_lock:
             await self.send({"type": "response.cancel"})
+
+    async def truncate(self, item_id: str, content_index: int, audio_end_ms: int) -> None:
+        async with self._send_lock:
+            await self.send({"type": "conversation.item.truncate", "item_id": item_id,
+                             "content_index": content_index, "audio_end_ms": audio_end_ms})
 
     async def tool_results(self, results: list[tuple[str, Json]]) -> None:
         async with self._send_lock:

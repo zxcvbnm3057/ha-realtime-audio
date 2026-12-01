@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 import json
 
 from .audio import Resampler
-from .providers import Json, ProviderError, RealtimeSession, ToolCall
+from .providers import Json, OpenAIRealtime, ProviderError, RealtimeSession, ToolCall
 
 MIN_INPUT_MS = 100
 MAX_FRAME_BYTES = 65536
@@ -39,8 +39,23 @@ class VoiceBridge:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + reply_idle_seconds
         timeout = asyncio.timeout_at(deadline)
+        audio_item: tuple[str, int] | None = None
+        audio_bytes = 0
+        pending_truncation: tuple[str, int, int] | None = None
+
+        async def clear_audio() -> None:
+            nonlocal audio_item, pending_truncation
+            message: Json = {"type": "clear_audio"}
+            if audio_item is not None:
+                item_id, index = audio_item
+                duration = audio_bytes * 500 // self.session.provider.output_rate
+                pending_truncation = item_id, index, duration
+                message.update(item_id=item_id, content_index=index, duration_ms=duration)
+                audio_item = None
+            await send_json(message)
 
         async def upload() -> None:
+            nonlocal pending_truncation
             async for message in incoming:
                 if isinstance(message, bytes):
                     if not message or len(message) % 2 or len(message) > MAX_FRAME_BYTES:
@@ -68,11 +83,23 @@ class VoiceBridge:
                         self.interrupted.add(self.active_response)
                         await self.session.cancel()
                     self.last_audio_response = ""
-                    await send_json({"type": "clear_audio"})
+                    await clear_audio()
+                elif command == "playback_interrupted" and isinstance(self.session.provider, OpenAIRealtime):
+                    if pending_truncation is None:
+                        continue
+                    item_id, index, duration = pending_truncation
+                    played = message.get("audio_end_ms")
+                    if (message.get("item_id") != item_id or message.get("content_index") != index
+                            or type(played) is not int or not 0 <= played <= duration):
+                        raise ClientError("invalid_playback_progress")
+                    pending_truncation = None
+                    if played < duration:
+                        await self.session.truncate(item_id, index, played)
                 else:
                     raise ClientError("invalid_command")
 
         async def download() -> None:
+            nonlocal audio_item, audio_bytes
             seen: set[str] = set()
             async for event in self.session.events():
                 if event.kind == "audio" and isinstance(event.data, bytes) and event.data:
@@ -83,6 +110,14 @@ class VoiceBridge:
                     timeout.reschedule(now + reply_idle_seconds)
                     if event.response_id not in self.interrupted:
                         self.last_audio_response = event.response_id
+                        if event.item_id and isinstance(self.session.provider, OpenAIRealtime):
+                            key = event.item_id, event.content_index
+                            if key != audio_item:
+                                audio_item = key
+                                audio_bytes = 0
+                                await send_json({"type": "audio_item", "item_id": event.item_id,
+                                                 "content_index": event.content_index})
+                            audio_bytes += len(event.data)
                         await send_audio(event.data)
                 elif event.kind in ("user_text", "assistant_text"):
                     if event.response_id not in self.interrupted:
@@ -98,7 +133,7 @@ class VoiceBridge:
                         self.interrupted.add(self.active_response)
                     if self.last_audio_response:
                         self.last_audio_response = ""
-                        await send_json({"type": "clear_audio"})
+                        await clear_audio()
                     await send_json({"type": event.kind})
                 elif event.kind == "speech_stopped":
                     await send_json({"type": event.kind})
@@ -110,7 +145,7 @@ class VoiceBridge:
                     if interrupted or event.kind == "cancelled":
                         if self.last_audio_response == event.response_id:
                             self.last_audio_response = ""
-                            await send_json({"type": "clear_audio"})
+                            await clear_audio()
                         if self.mode == "manual":
                             self.busy = False
                         await send_json({"type": "turn_done", "status": "cancelled",

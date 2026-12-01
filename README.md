@@ -28,9 +28,13 @@
 
 `conversation_idle_seconds` 默认 60 秒，从连接就绪开始计时，每段非空模型回复音频刷新时限。到期时服务端发送 `model_reply_timeout` 并结束 WebSocket 会话。
 
+OpenAI Realtime 被打断时，网页会报告实际播放进度，以便服务端从对话上下文裁掉未播出的音频。自定义客户端可在带音频项信息的 `clear_audio` 后发送 `playback_interrupted`，包含 `item_id`、`content_index` 和已播放的 `audio_end_ms`。
+
 ### Assist 文字模型
 
 添加集成时选择 **Responses** 或 **Chat Completions**，不需要选择厂商。插件将密钥作为 Bearer Token，直接向填写的完整地址发送请求，不追加路径。保存后，在 **设置 → 语音助手** 中选择对应模型的 `conversation` 实体作为对话代理，并按需配置 HA AI 工具集。
+
+两种协议每次请求都发送当前 HA 会话保留的聊天记录，包括用户消息、助手回复及工具调用和结果。Responses 将历史放在 `input` 中，设置 `store: false`，不依赖 `previous_response_id` 或服务端会话。
 
 | 协议 | 完整地址示例 |
 | --- | --- |

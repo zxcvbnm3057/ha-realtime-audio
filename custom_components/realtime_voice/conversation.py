@@ -1,5 +1,6 @@
 """Expose the text model as an Assist conversation agent."""
 
+from dataclasses import dataclass, field
 import json
 import logging
 from typing import Literal
@@ -20,6 +21,12 @@ from .providers import Json, ProviderError
 from .text_chat import respond
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ResponsesHistory:
+    agent_id: str
+    items: list[Json] = field(repr=False)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -78,10 +85,15 @@ class TextAgent(conversation.ConversationEntity):
                           custom_serializer=api.custom_serializer, openapi_version="3.1.0")}
                      for tool in api.tools]
         allowed_tools = {tool["name"] for tool in tools}
+        responses = self.settings["protocol"] == "responses"
         for item in chat_log.content:
             if isinstance(item, conversation.ToolResultContent):
                 messages.append({"type": "function_call_output", "call_id": item.tool_call_id,
                                  "output": json_dumps(item.result.data)})
+                continue
+            if (responses and isinstance(item, conversation.AssistantContent)
+                    and isinstance(item.native, ResponsesHistory) and item.native.agent_id == self.entity_id):
+                messages.extend(item.native.items)
                 continue
             if item.content:
                 messages.append({"role": item.role, "content": item.content})
@@ -108,18 +120,28 @@ class TextAgent(conversation.ConversationEntity):
                         raise ProviderError("invalid_text_tool_call") from exc
                     call_items.append({key: item[key] for key in ("type", "call_id", "name", "arguments")})
             text = "\n".join(parts)
+            native = None
+            if responses and any(item.get("type") == "reasoning" for item in output):
+                native = ResponsesHistory(self.entity_id, [
+                    item for item in output if item.get("type") in ("reasoning", "message", "function_call")
+                ])
             if not calls:
                 if not text:
                     raise ProviderError("empty_text_reply")
-                chat_log.async_add_assistant_content_without_tools(conversation.AssistantContent(agent_id=self.entity_id, content=text))
+                chat_log.async_add_assistant_content_without_tools(conversation.AssistantContent(
+                    agent_id=self.entity_id, content=text, native=native,
+                ))
                 return text
             if not api:
                 raise ProviderError("unexpected_text_tool_call")
-            if text:
-                messages.append({"role": "assistant", "content": text})
-            messages.extend(call_items)
+            if native is not None:
+                messages.extend(native.items)
+            else:
+                if text:
+                    messages.append({"role": "assistant", "content": text})
+                messages.extend(call_items)
             async for result in chat_log.async_add_assistant_content(
-                conversation.AssistantContent(agent_id=self.entity_id, content=text or None, tool_calls=calls),
+                conversation.AssistantContent(agent_id=self.entity_id, content=text or None, tool_calls=calls, native=native),
             ):
                 messages.append({"type": "function_call_output", "call_id": result.tool_call_id,
                                  "output": json_dumps(result.result.data)})

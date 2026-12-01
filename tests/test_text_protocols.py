@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import importlib
 import sys
 from types import ModuleType, SimpleNamespace
@@ -19,7 +20,32 @@ class TextTransportTests(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(status=200, json=AsyncMock(side_effect=ValueError("private body")))
         await self.assert_transport_error(response, "text_provider_invalid_json")
 
-    async def assert_transport_error(self, response, reason):
+    async def test_responses_posts_complete_history_without_server_session(self):
+        history = [
+            {"role": "system", "content": "Be concise."},
+            {"role": "user", "content": "Is the lamp on?"},
+            {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "test-ciphertext"},
+            {"type": "function_call", "call_id": "call_1", "name": "get_state", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "call_1", "output": '{"on":true}'},
+            {"role": "assistant", "content": "Yes."},
+            {"role": "user", "content": "Which lamp?"},
+        ]
+        output = [{"type": "message", "content": [{"type": "output_text", "text": "The desk lamp."}]}]
+        response = SimpleNamespace(status=200, json=AsyncMock(return_value={"status": "completed", "output": output}))
+        with self.mock_transport(response) as (transport, post):
+            result = await transport.respond(None, {
+                "protocol": "responses", "endpoint": "https://proxy.example/responses",
+                "model": "example", "api_key": "test-key",
+            }, history, [])
+        self.assertEqual(result, output)
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["input"], history)
+        self.assertIs(payload["store"], False)
+        self.assertNotIn("previous_response_id", payload)
+        self.assertNotIn("conversation", payload)
+
+    @contextmanager
+    def mock_transport(self, response):
         request = MagicMock()
         request.__aenter__.return_value = response
         post = MagicMock(return_value=request)
@@ -35,7 +61,10 @@ class TextTransportTests(unittest.IsolatedAsyncioTestCase):
         )
         name = f"{package.__name__}.text_chat"
         with patch.dict(sys.modules, modules):
-            transport = importlib.import_module(name)
+            yield importlib.import_module(name), post
+
+    async def assert_transport_error(self, response, reason):
+        with self.mock_transport(response) as (transport, post):
             with self.assertRaises(providers.ProviderError) as caught:
                 await transport.respond(None, {
                     "protocol": "chat_completions", "endpoint": "https://proxy.example/custom?region=local",
@@ -48,6 +77,25 @@ class TextTransportTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TextProtocolTests(unittest.TestCase):
+    def test_chat_calls_after_an_assistant_message_get_a_new_assistant_turn(self):
+        payload = protocols.ChatCompletionsProtocol().request("deepseek-flash", [
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": "first answer"},
+            {"role": "user", "content": "second"},
+            {"type": "function_call", "call_id": "call_2", "name": "get_state", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "call_2", "output": "{}"},
+        ], [])
+        self.assertEqual(payload["messages"], [
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": "first answer"},
+            {"role": "user", "content": "second"},
+            {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "call_2", "type": "function",
+                "function": {"name": "get_state", "arguments": "{}"},
+            }]},
+            {"role": "tool", "tool_call_id": "call_2", "content": "{}"},
+        ])
+
     def test_migrates_deepseek_defaults_and_root_url_to_full_endpoint(self):
         full = "https://api.deepseek.com/chat/completions"
         for url_config in ({}, {"endpoint": "https://api.deepseek.com/"}, {"api_base": "https://api.deepseek.com"}):

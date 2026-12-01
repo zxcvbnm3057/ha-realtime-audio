@@ -99,6 +99,7 @@ function play(state, data) {
   state.playing.add(source);
   source.onended = () => state.playing.delete(source);
   const time = Math.max(state.nextTime, state.context.currentTime + 0.02);
+  state.audioItem?.chunks.push({ start: time, duration: buffer.duration });
   source.start(time);
   state.nextTime = time + buffer.duration;
 }
@@ -165,8 +166,19 @@ connect.onclick = async () => {
           state.capture.port.postMessage(true);
           status.textContent = '已连接 · 自动轮次';
         }
+      } else if (event.type === 'audio_item') {
+        state.audioItem = { id: event.item_id, index: event.content_index, chunks: [] };
       } else if (event.type === 'clear_audio') {
+        const item = state.audioItem;
+        const outputTime = state.context.getOutputTimestamp?.().contextTime ?? state.context.currentTime;
         clearAudio(state);
+        state.audioItem = undefined;
+        if (item && item.id === event.item_id && item.index === event.content_index) {
+          const seconds = item.chunks.reduce((sum, chunk) =>
+            sum + Math.max(0, Math.min(chunk.duration, outputTime - chunk.start)), 0);
+          ws.send(JSON.stringify({ type: 'playback_interrupted', item_id: item.id,
+            content_index: item.index, audio_end_ms: Math.min(event.duration_ms, Math.floor(seconds * 1000)) }));
+        }
       } else if (event.type === 'error' && event.code === 'model_reply_timeout') {
         speak.disabled = true;
         state.closeMessage = '模型回复超时，会话已结束';

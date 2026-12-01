@@ -26,6 +26,39 @@ class ModelEndpointTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_openai_barge_in_truncates_to_client_playback_position(self):
+        interrupted = asyncio.Event()
+        truncated = asyncio.Event()
+        pcm = b"\0\0" * 2400
+        output = []
+
+        async def incoming():
+            await interrupted.wait()
+            yield {"type": "playback_interrupted", "item_id": "audio1", "content_index": 0, "audio_end_ms": 24}
+            await truncated.wait()
+
+        async def upstream():
+            yield {"type": "response.created", "response": {"id": "r1"}}
+            yield {"type": "response.output_audio.delta", "response_id": "r1", "item_id": "audio1",
+                   "content_index": 0, "delta": providers.b64encode(pcm).decode("ascii")}
+            yield {"type": "input_audio_buffer.speech_started"}
+            await asyncio.Event().wait()
+
+        async def record(message):
+            output.append(message)
+            if isinstance(message, dict) and message["type"] == "clear_audio":
+                interrupted.set()
+            if isinstance(message, dict) and message["type"] == "conversation.item.truncate":
+                truncated.set()
+
+        provider = providers.OpenAIRealtime(providers.Settings("test", "gpt-realtime", "marin"))
+        session = providers.RealtimeSession(provider, record, upstream())
+        await bridge.VoiceBridge(session, 24000, "vad").run(incoming(), record, record, record, 1)
+        self.assertIn({"type": "audio_item", "item_id": "audio1", "content_index": 0}, output)
+        self.assertIn({"type": "clear_audio", "item_id": "audio1", "content_index": 0, "duration_ms": 100}, output)
+        self.assertIn({"type": "conversation.item.truncate", "item_id": "audio1",
+                       "content_index": 0, "audio_end_ms": 24}, output)
+
     async def test_barge_in_clears_playback_without_discarding_next_reply(self):
         finished = asyncio.Event()
         output = []
@@ -140,7 +173,9 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(deadlines[1], deadlines[0])
         self.assertEqual(sent[0], {"type": "input_audio_buffer.append", "audio": "AAA="})
         self.assertEqual(sent[1], {"type": "response_done", "response_id": "r1"})
-        self.assertEqual(sent[2]["item"]["call_id"], "c1")
+        self.assertEqual(sent[2], {"type": "conversation.item.create", "item": {
+            "type": "function_call_output", "call_id": "c1", "output": '{"ok": true}',
+        }})
         self.assertEqual(sent[3:], [
             {"type": "response.create"},
             b"\x01\x02", b"\x03\x04",
