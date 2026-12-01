@@ -4,9 +4,6 @@
       "user": {
         "title": "设置 Realtime Voice",
         "description": "选择当前使用的模型提供方并填写 API Key。",
-        "data_description": {
-          "device_control": "直接调用 Home Assistant 的 Assist 工具。若希望通过已配置的 MCP 服务器控制设备，请关闭此开关。"
-        },
         "data": {
           "active_provider": "当前模型提供方",
           "openai_api_key": "OpenAI API Key",
@@ -16,7 +13,6 @@
           "qwen_model": "千问模型",
           "qwen_voice": "千问音色",
           "instructions": "助手指令",
-          "device_control": "启用 Assist 直接控制设备",
           "conversation_idle_seconds": "模型回复超时（秒）"
         }
       },
@@ -25,6 +21,7 @@
         "description": "[打开语音聊天]({chat_url})。",
         "menu_options": {
           "providers": "模型与语音设置",
+          "text_model": "Assist 文字模型",
           "mcp_server": "添加或替换 MCP 服务器",
           "remove_mcp": "移除 MCP 服务器"
         }
@@ -32,9 +29,6 @@
       "providers": {
         "title": "模型与语音设置",
         "description": "API Key 留空会保留已保存的凭据。切换提供方会保留两边的设置。",
-        "data_description": {
-          "device_control": "直接调用 Home Assistant 的 Assist 工具。若希望通过已配置的 MCP 服务器控制设备，请关闭此开关。"
-        },
         "data": {
           "active_provider": "当前模型提供方",
           "openai_api_key": "OpenAI API Key",
@@ -44,9 +38,13 @@
           "qwen_model": "千问模型",
           "qwen_voice": "千问音色",
           "instructions": "助手指令",
-          "device_control": "启用 Assist 直接控制设备",
           "conversation_idle_seconds": "模型回复超时（秒）"
         }
+      },
+      "text_model": {
+        "title": "Assist 文字模型",
+        "description": "保存后在 Assist 设置中选择此对话代理。AI 工具集由 Home Assistant 及其集成提供。",
+        "data": {"provider": "提供方", "model": "文字模型", "api_key": "API Key", "llm_apis": "Home Assistant AI 工具"}
       },
       "mcp_server": {
         "title": "第 1 步（共 3 步）· 连接 MCP 服务器",
@@ -88,7 +86,7 @@
       "invalid_mcp_name": "请输入不超过 40 个字符的名称。最多可以保存 8 个服务器。"
     },
     "create_entry": {
-      "default": "[打开 Realtime Voice 语音聊天]({chat_url})。连接时请使用 Home Assistant 管理员访问令牌。"
+      "default": "从侧边栏[打开 Realtime Voice 语音聊天]({chat_url})。语音页无需访问令牌。"
     },
     "abort": {
       "already_configured": "Realtime Voice 已配置。",

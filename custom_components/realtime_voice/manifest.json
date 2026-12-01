@@ -6,7 +6,7 @@
   "single_config_entry": true,
   "integration_type": "service",
   "iot_class": "cloud_push",
-  "dependencies": ["conversation", "http", "llm"],
+  "dependencies": ["conversation", "frontend", "http", "llm", "panel_custom"],
   "after_dependencies": ["mcp"],
   "requirements": ["mcp==2.3.0"],
   "codeowners": []

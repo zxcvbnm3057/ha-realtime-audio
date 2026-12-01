@@ -31,6 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 class ExternalTool:
     schema: Json
     invoke: Callable[[Json], Awaitable[Json]]
+    server: str
 
 
 def model_name(server: str, tool: str) -> str:
@@ -106,7 +107,7 @@ async def _remote_tools(alias: str, config: Json) -> list[ExternalTool]:
                     "error": bool(result.is_error)}
 
         return ExternalTool({"name": model_name(alias, name), "description": description,
-                             "parameters": parameters}, invoke)
+                             "parameters": parameters}, invoke, alias)
 
     allowed = set(config["tools"])
     found = {}
@@ -161,7 +162,7 @@ async def discover(
                     )
                     return ExternalTool({"name": model_name(alias, name),
                                          "description": tool.description or name,
-                                         "parameters": parameters}, invoke)
+                                         "parameters": parameters}, invoke, alias)
 
                 return [build(name) for name in sorted(tools)]
         except (HomeAssistantError, httpx2.HTTPError, MCPError, ToolListError, TimeoutError, ExceptionGroup) as exc:

@@ -6,7 +6,7 @@
 
 1. 将 `custom_components/realtime_voice` 放入 HA 配置目录并重启 HA。
 2. 打开 **设置 → 设备与服务 → 添加集成**，搜索 **Realtime Voice**。
-3. 用单选按钮选择当前提供方，填写显示的 API Key、模型和音色。切换提供方后会显示对应字段。助手指令、设备控制和回复超时是共用设置。
+3. 用单选按钮选择语音提供方，并填写 API Key、模型和音色。助手指令和回复超时是共用设置。
 
 后续可在集成条目的菜单中选择 **重新配置**。已经保存的 API Key 可留空，切换提供方会保留原凭据和模型设置。旧配置会默认使用第一个已保存的提供方。保存后 HA 会重新加载集成并断开现有语音连接。千问使用[千问 AI 平台](https://platform.qianwenai.com/docs/developer-guides/speech/qwen-audio-realtime)的 Key。
 
@@ -14,9 +14,11 @@
 
 ## 使用
 
-集成条目加载成功后，可从配置完成提示或「重新配置」菜单打开语音聊天，也可直接在 HA 的 HTTPS 地址后加 `/realtime_voice`。输入 HA 管理员访问令牌，点击「获取模型」，选择对话模式后连接。自动轮次由模型判断说话边界，检测到插话后网页会停止播放旧回复；手动提交模式使用「开始说话」和「结束说话」提交一轮。「断开」会结束会话。网页要求浏览器在麦克风采集时启用回声消除，并直接上传处理后的 PCM 帧。浏览器无法确认回声消除已启用时，网页会提示错误。
+集成加载后，从 HA 侧边栏打开 **Realtime Voice**，也可以直接访问 HA HTTPS 地址下的 `/realtime_voice`。页面仅支持语音对话，字幕用于显示转写和回复。点击「连接」即可开始。浏览器需授予麦克风权限并启用回声消除。
 
-自定义客户端可用 HA 管理员 Bearer 令牌 `POST /api/realtime_voice/ticket`，再连接返回的短时签名 WebSocket URL。也可直接连接 `/api/realtime_voice/ws` 并传入 HA 管理员 Bearer 令牌。首帧示例：
+语音模型显示为服务设备，由 **Allow voice chat** 开关控制入口。开启时，任何可访问此入口的客户端均可使用配置的模型额度，同一时刻限一个连接。
+
+独立语音客户端可直接连接 `/api/realtime_voice/ws`。首帧格式如下。
 
 ```json
 {"type":"start","provider":"qwen","input_rate":16000,"format":"pcm_s16le","mode":"manual"}
@@ -26,6 +28,10 @@
 
 `conversation_idle_seconds` 默认 60 秒，从连接就绪开始计时，每段非空模型回复音频刷新时限。到期时服务端发送 `model_reply_timeout` 并结束 WebSocket 会话。
 
+### Assist 文字模型
+
+在 **重新配置 → Assist 文字模型** 中填写提供方、模型和 API Key，并按需选择 HA 已注册的 AI 工具集。保存后，在 **设置 → 语音助手** 中选择 **Realtime Voice Text** 作为对话代理。该模型注册为一个服务设备和一个 `conversation` 实体，可在 HA 中启停此实体。其他集成注册的 MCP 工具可通过 HA 的 AI 工具集选用。
+
 ## 外部 MCP 工具
 
 打开 **重新配置 → 添加或替换 MCP 服务器**。第一页按所选认证方式显示连接字段。连接测试和工具发现成功后，第二页勾选允许调用的工具。第三页填写服务器名称并保存。使用已有名称会替换对应配置。HA 执行工具，并将结果交给模型生成回复。
@@ -34,7 +40,7 @@
 
 OAuth 服务先在 HA 的「设备与服务」中添加 [Model Context Protocol Client](https://www.home-assistant.io/integrations/mcp/) 并完成授权。随后在插件中选择 `ha_api`，将 HA 注册的 MCP 工具集 ID 填入端点。手动添加的集成使用 `mcp-<配置条目 ID>`。HA 负责令牌刷新和重新授权。
 
-如果要通过本机 HA 的内置 MCP Server 控制设备，先在 **设置 → 系统 → AI** 启用 Model Context Protocol，复制 **Device control** 工具集的 HTTPS 地址（通常以 `/api/mcp/assist` 结尾）。在 Realtime Voice 中以 `streamable_http` 和 `bearer` 添加该地址，使用 HA 长期访问令牌，勾选所需工具。然后在「模型与语音设置」关闭「启用 Assist 直接控制设备」，让设备操作只经已配置的 MCP 工具执行。[HA MCP Server 文档](https://www.home-assistant.io/integrations/mcp_server/)
+每个语音 MCP 服务显示为语音模型的子设备，包含连通性诊断和 **Allow unauthenticated voice calls** 开关。开关默认关闭，替换服务器配置后也需要重新开启。开启后，免认证语音会话可使用服务器的凭据调用已勾选的工具。关闭会结束现有语音连接。连通性诊断检查所选工具是否可用。使用本机 HA MCP Server 时，可选择其 **Device control** HTTPS 地址和相应凭据。[HA MCP Server 文档](https://www.home-assistant.io/integrations/mcp_server/)
 
 ## 原生 Assist 兼容性
 

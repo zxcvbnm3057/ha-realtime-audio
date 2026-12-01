@@ -63,7 +63,11 @@ MCP_CONNECTION_SCHEMA = vol.Any(
 def _validate_server(config: dict) -> dict:
     values = dict(config)
     tools = _TOOLS(values.pop("tools", None))
-    return {**MCP_CONNECTION_SCHEMA(values), "tools": tools}
+    revision = values.pop("revision", None)
+    result = {**MCP_CONNECTION_SCHEMA(values), "tools": tools}
+    if revision is not None:
+        result["revision"] = vol.Match(r"^[0-9a-f]{32}\Z")(revision)
+    return result
 
 
 MCP_SERVERS_SCHEMA = vol.All({

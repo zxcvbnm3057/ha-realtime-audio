@@ -4,9 +4,6 @@
       "user": {
         "title": "Set up Realtime Voice",
         "description": "Select the active provider and enter its API key.",
-        "data_description": {
-          "device_control": "Uses Home Assistant Assist tools directly. Turn this off if you want device control through an MCP server configured in Realtime Voice."
-        },
         "data": {
           "active_provider": "Active provider",
           "openai_api_key": "OpenAI API key",
@@ -16,7 +13,6 @@
           "qwen_model": "Qwen model",
           "qwen_voice": "Qwen voice",
           "instructions": "Assistant instructions",
-          "device_control": "Enable direct Assist device control",
           "conversation_idle_seconds": "Model reply timeout (seconds)"
         }
       },
@@ -25,6 +21,7 @@
         "description": "[Open voice chat]({chat_url}).",
         "menu_options": {
           "providers": "Models and voice settings",
+          "text_model": "Assist text model",
           "mcp_server": "Add or replace an MCP server",
           "remove_mcp": "Remove an MCP server"
         }
@@ -32,9 +29,6 @@
       "providers": {
         "title": "Models and voice settings",
         "description": "Leave API keys blank to keep saved credentials. Switching providers keeps both providers' settings.",
-        "data_description": {
-          "device_control": "Uses Home Assistant Assist tools directly. Turn this off if you want device control through an MCP server configured in Realtime Voice."
-        },
         "data": {
           "active_provider": "Active provider",
           "openai_api_key": "OpenAI API key",
@@ -44,9 +38,13 @@
           "qwen_model": "Qwen model",
           "qwen_voice": "Qwen voice",
           "instructions": "Assistant instructions",
-          "device_control": "Enable direct Assist device control",
           "conversation_idle_seconds": "Model reply timeout (seconds)"
         }
+      },
+      "text_model": {
+        "title": "Assist text model",
+        "description": "Select this conversation agent in your Assist assistant settings after saving. The AI tool sets are provided by Home Assistant and its integrations.",
+        "data": {"provider": "Provider", "model": "Text model", "api_key": "API key", "llm_apis": "Home Assistant AI tools"}
       },
       "mcp_server": {
         "title": "Step 1 of 3: Connect to the MCP server",
@@ -88,7 +86,7 @@
       "invalid_mcp_name": "Enter a name of up to 40 characters. Up to eight servers can be saved."
     },
     "create_entry": {
-      "default": "[Open Realtime Voice chat]({chat_url}). Use a Home Assistant administrator access token to connect."
+      "default": "[Open Realtime Voice chat]({chat_url}) from the sidebar. The voice page does not require an access token."
     },
     "abort": {
       "already_configured": "Realtime Voice is already configured.",

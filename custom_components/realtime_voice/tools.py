@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 async def prepare_tools(
     hass: HomeAssistant, context: Context, language: str, device_id: str | None,
     instructions: str, device_control: bool, mcp_servers: dict[str, Json],
+    mcp_allowed: Callable[[str], bool],
 ) -> tuple[str, list[Json], Callable[[ToolCall], Awaitable[Json]]]:
     tools: list[Json] = []
     api = None
@@ -58,6 +59,8 @@ async def prepare_tools(
             arguments = json_object(call.arguments)
             async with asyncio.timeout(15):
                 if remote is not None:
+                    if not mcp_allowed(remote.server):
+                        return {"error": "mcp_access_disabled"}
                     payload = json_dumps(await remote.invoke(arguments))
                     if len(payload.encode()) > 64 * 1024:
                         return {"error": "mcp_result_too_large"}

@@ -5,8 +5,6 @@ const connect = get('connect');
 const stop = get('stop');
 const provider = get('provider');
 const mode = get('mode');
-const token = get('token');
-const load = get('load');
 let current;
 
 function updateManualButton(state) {
@@ -45,25 +43,12 @@ function captions(state, event) {
   }
 }
 
-async function ticket() {
-  const response = await fetch('/api/realtime_voice/ticket', {
-    method: 'POST', headers: { Authorization: `Bearer ${token.value.trim()}` },
-  });
-  if (response.status === 503) throw new Error('请先添加并启用 Realtime Voice 集成');
+async function voiceStatus() {
+  const response = await fetch('/api/realtime_voice/status');
+  if (response.status === 503) throw new Error('请先启用 Realtime Voice 的语音聊天开关');
   if (!response.ok) throw new Error(`HA HTTP ${response.status}`);
   return response.json();
 }
-
-load.onclick = async () => {
-  try {
-    const { providers } = await ticket();
-    provider.textContent = providers[0];
-    connect.disabled = false;
-    status.textContent = '请选择对话模式并连接';
-  } catch (error) {
-    status.textContent = error.message;
-  }
-};
 
 function clearAudio(state) {
   for (const source of state.playing) source.stop();
@@ -79,7 +64,7 @@ function disconnect(state, message) {
   state.stream?.getTracks().forEach((track) => track.stop());
   state.context?.close();
   speak.disabled = stop.disabled = true;
-  mode.disabled = load.disabled = connect.disabled = false;
+  mode.disabled = connect.disabled = false;
   speak.textContent = '开始说话';
   status.textContent = message;
 }
@@ -105,7 +90,7 @@ connect.onclick = async () => {
     inputs: new Map(), earlyText: new Map(), replies: new Map(), awaitingReply: false,
   };
   current = state;
-  mode.disabled = load.disabled = connect.disabled = true;
+  mode.disabled = connect.disabled = true;
   get('transcript').textContent = '';
   status.textContent = '正在连接';
   try {
@@ -120,9 +105,8 @@ connect.onclick = async () => {
     await state.context.audioWorklet.addModule('/realtime_voice/capture.js');
     state.capture = new AudioWorkletNode(state.context, 'realtime-capture', { numberOfOutputs: 0 });
     state.context.createMediaStreamSource(state.stream).connect(state.capture);
-    const { url, providers: [activeProvider] } = await ticket();
+    const { url, providers: [activeProvider] } = await voiceStatus();
     provider.textContent = activeProvider;
-    token.value = '';
     const address = new URL(url, location.href);
     address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = state.ws = new WebSocket(address);

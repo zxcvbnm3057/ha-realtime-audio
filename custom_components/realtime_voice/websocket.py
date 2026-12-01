@@ -1,15 +1,15 @@
-"""Authenticated voice WebSocket and Home Assistant tool access."""
+"""Voice-only WebSocket and explicitly enabled MCP tools."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 
 from aiohttp import ClientError as HTTPClientError, WSMsgType, web
 import voluptuous as vol
 
-from homeassistant.components.http import KEY_HASS_REFRESH_TOKEN_ID, KEY_HASS_USER, HomeAssistantView
+from homeassistant.components.http import HomeAssistantView
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,32 +30,27 @@ _START = vol.Schema({
 })
 
 
-class VoiceTicketView(HomeAssistantView):
-    url = "/api/realtime_voice/ticket"
-    name = "api:realtime_voice:ticket"
+class VoiceStatusView(HomeAssistantView):
+    url = "/api/realtime_voice/status"
+    name = "api:realtime_voice:status"
+    requires_auth = False
 
-    def __init__(self, sign: Callable[[str], str], providers: Callable[[], list[str]]) -> None:
-        self.sign = sign
-        self.providers = providers
+    def __init__(self, socket: "VoiceSocketView") -> None:
+        self.socket = socket
 
-    async def post(self, request: web.Request) -> web.Response:
-        if not request[KEY_HASS_USER].is_admin:
-            raise web.HTTPForbidden()
-        refresh_id = request.get(KEY_HASS_REFRESH_TOKEN_ID)
-        if not refresh_id:
-            raise web.HTTPForbidden()
-        providers = self.providers()
-        if not providers:
+    async def get(self, request: web.Request) -> web.Response:
+        settings = self.socket.settings
+        if settings is None or not settings.enabled:
             raise web.HTTPServiceUnavailable()
         return web.json_response(
-            {"url": self.sign(refresh_id), "providers": providers},
+            {"url": WS_URL, "providers": list(settings.providers)},
             headers={"Cache-Control": "no-store"},
         )
 
 
 class VoiceWebView(HomeAssistantView):
     url = "/realtime_voice"
-    extra_urls = ["/realtime_voice/client.js", "/realtime_voice/capture.js"]
+    extra_urls = ["/realtime_voice/client.js", "/realtime_voice/capture.js", "/realtime_voice/panel.js"]
     name = "realtime_voice:web"
     requires_auth = False
 
@@ -64,7 +59,7 @@ class VoiceWebView(HomeAssistantView):
 
     async def get(self, request: web.Request) -> web.FileResponse:
         filename = request.path.rsplit("/", 1)[-1]
-        if filename not in ("client.js", "capture.js"):
+        if filename not in ("client.js", "capture.js", "panel.js"):
             filename = "index.html"
         return web.FileResponse(self.directory / filename, headers={
             "Referrer-Policy": "no-referrer",
@@ -72,23 +67,24 @@ class VoiceWebView(HomeAssistantView):
         })
 
 
-@dataclass(frozen=True)
+@dataclass
 class VoiceSettings:
     providers: dict[str, RealtimeProvider]
     instructions: str
-    device_control: bool
     mcp_servers: dict[str, Json]
     reply_idle_seconds: int
+    enabled: bool = True
+    enabled_mcp: set[str] = field(default_factory=set)
 
 
 class VoiceSocketView(HomeAssistantView):
     url = WS_URL
     name = "api:realtime_voice:ws"
+    requires_auth = False
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self.settings: VoiceSettings | None = None
-        self.active_users: set[str] = set()
         self.sockets: set[web.WebSocketResponse] = set()
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._stop)
 
@@ -100,16 +96,15 @@ class VoiceSocketView(HomeAssistantView):
         await asyncio.gather(*(ws.close(code=1001) for ws in tuple(self.sockets)))
 
     async def get(self, request: web.Request) -> web.WebSocketResponse:
-        user = request[KEY_HASS_USER]
-        if not user.is_admin:
+        origin = request.headers.get("Origin")
+        if origin is not None and origin != f"{request.scheme}://{request.host}":
             raise web.HTTPForbidden()
         settings = self.settings
-        if settings is None:
+        if settings is None or not settings.enabled:
             raise web.HTTPServiceUnavailable()
-        if user.id in self.active_users:
-            raise web.HTTPConflict(text="Realtime voice session already active for this user")
+        if self.sockets:
+            raise web.HTTPConflict(text="Realtime voice session already active")
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_FRAME_BYTES, compress=False)
-        self.active_users.add(user.id)
         self.sockets.add(ws)
         provider_name = "unselected"
         code = "session_failed"
@@ -130,7 +125,7 @@ class VoiceSocketView(HomeAssistantView):
             except vol.Invalid as exc:
                 raise ClientError("invalid_start") from exc
             async with asyncio.timeout(30 * 60):
-                await self._run(ws, settings, provider, start, user.id)
+                await self._run(ws, settings, provider, start)
             return ws
         except ClientError as exc:
             code = str(exc)
@@ -147,7 +142,6 @@ class VoiceSocketView(HomeAssistantView):
         except HomeAssistantError as exc:
             _LOGGER.warning("Realtime voice Home Assistant API failure: %s", type(exc).__name__)
         finally:
-            self.active_users.discard(user.id)
             self.sockets.discard(ws)
         if ws.prepared and not ws.closed:
             try:
@@ -159,16 +153,18 @@ class VoiceSocketView(HomeAssistantView):
 
     async def _run(
         self, ws: web.WebSocketResponse, settings: VoiceSettings,
-        provider: RealtimeProvider, start: Json, user_id: str,
+        provider: RealtimeProvider, start: Json,
     ) -> None:
         instructions, tools, call_tool = await prepare_tools(
-            self.hass, Context(user_id=user_id), self.hass.config.language, None,
-            settings.instructions, settings.device_control, settings.mcp_servers,
+            self.hass, Context(), self.hass.config.language, None,
+            settings.instructions, False,
+            {name: config for name, config in settings.mcp_servers.items() if name in settings.enabled_mcp},
+            lambda name: self.settings is settings and settings.enabled and name in settings.enabled_mcp,
         )
-        if ws.closed or self.settings is not settings:
+        if ws.closed or self.settings is not settings or not settings.enabled:
             return
         async with connect(self.hass, provider, instructions, tools, start["mode"]) as session:
-            if ws.closed or self.settings is not settings:
+            if ws.closed or self.settings is not settings or not settings.enabled:
                 return
             await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le"})
             bridge = VoiceBridge(session, start["input_rate"], start["mode"])
