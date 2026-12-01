@@ -1,0 +1,160 @@
+"""Discover and invoke explicitly configured MCP tools."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+import logging
+import re
+from typing import TYPE_CHECKING
+
+import httpx2
+from mcp import MCPError
+from mcp.client.session import ClientSession
+from mcp.client.sse import sse_client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import PaginatedRequestParams
+
+from .providers import Json
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers import llm
+
+_LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ExternalTool:
+    schema: Json
+    invoke: Callable[[Json], Awaitable[Json]]
+
+
+def model_name(server: str, tool: str) -> str:
+    label = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{server}_{tool}")[:40]
+    suffix = sha256(f"{server}\0{tool}".encode()).hexdigest()[:16]
+    return f"mcp_{label}_{suffix}"
+
+
+def request_auth(config: Json) -> tuple[dict[str, str], httpx2.Auth | None]:
+    auth = config["auth"]
+    match auth["type"]:
+        case "bearer":
+            return {"Authorization": f"Bearer {auth['token']}"}, None
+        case "api_key":
+            return {auth["header"]: auth["key"]}, None
+        case "basic":
+            return {}, httpx2.BasicAuth(auth["username"], auth["password"])
+        case "none":
+            return {}, None
+        case _:
+            raise ValueError("Unsupported MCP authentication type")
+
+
+@asynccontextmanager
+async def remote_session(config: Json) -> AsyncIterator[ClientSession]:
+    headers, auth = request_auth(config)
+
+    def client_factory(**kwargs) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(follow_redirects=False, **kwargs)
+
+    if config["transport"] == "sse":
+        async with sse_client(
+            config["url"], headers=headers, auth=auth, httpx_client_factory=client_factory,
+        ) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            yield session
+        return
+    async with (
+        client_factory(headers=headers, auth=auth) as client,
+        streamable_http_client(config["url"], http_client=client) as streams,
+        ClientSession(*streams) as session,
+    ):
+        await session.initialize()
+        yield session
+
+
+async def _remote_tools(alias: str, config: Json) -> list[ExternalTool]:
+    def build(name: str, description: str, parameters: Json) -> ExternalTool:
+        async def invoke(arguments: Json) -> Json:
+            try:
+                async with remote_session(config) as session:
+                    result = await session.call_tool(name, arguments)
+            except (httpx2.HTTPError, MCPError, ExceptionGroup) as exc:
+                _LOGGER.warning("MCP server %s tool call failed: %s", alias, type(exc).__name__)
+                return {"error": "mcp_call_failed"}
+            return {"result": result.model_dump(mode="json", by_alias=True, exclude_none=True),
+                    "error": bool(result.is_error)}
+
+        return ExternalTool({"name": model_name(alias, name), "description": description,
+                             "parameters": parameters}, invoke)
+
+    allowed = set(config["tools"])
+    found = {}
+    async with remote_session(config) as session:
+        params = None
+        for _ in range(20):
+            page = await session.list_tools(params=params)
+            for tool in page.tools:
+                if tool.name in allowed:
+                    found[tool.name] = build(tool.name, tool.description or tool.name, tool.input_schema)
+            if not page.next_cursor or found.keys() == allowed:
+                break
+            params = PaginatedRequestParams(cursor=page.next_cursor)
+    _warn_missing(alias, allowed - found.keys())
+    return [found[name] for name in sorted(found)]
+
+
+def _warn_missing(alias: str, missing: set[str]) -> None:
+    if missing:
+        _LOGGER.warning("Configured MCP tools unavailable on %s: %s", alias, ", ".join(sorted(missing)))
+
+
+async def discover(
+    hass: HomeAssistant, llm_context: llm.LLMContext, servers: dict[str, Json],
+) -> list[ExternalTool]:
+    # Use HA's serializer for schemas from its registered MCP API instances.
+    import probatio
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.helpers import llm
+
+    async def load(alias: str, config: Json) -> list[ExternalTool]:
+        try:
+            async with asyncio.timeout(8):
+                if "ha_api" not in config:
+                    return await _remote_tools(alias, config)
+
+                api_id = config["ha_api"]
+                api = await llm.async_get_api(hass, api_id, llm_context)
+                allowed = set(config["tools"])
+                tools = {tool.name: tool for tool in api.tools if tool.name in allowed}
+                _warn_missing(alias, allowed - tools.keys())
+
+                def build(name: str) -> ExternalTool:
+                    tool = tools[name]
+
+                    async def invoke(arguments: Json) -> Json:
+                        current = await llm.async_get_api(hass, api_id, llm_context)
+                        result = await current.async_call_tool(llm.ToolInput(
+                            tool_name=name, tool_args=arguments, external=True,
+                        ))
+                        return {"result": result.data, "error": result.error}
+
+                    parameters = probatio.to_openapi(
+                        tool.parameters, custom_serializer=api.custom_serializer or llm.selector_serializer,
+                        openapi_version="3.1.0",
+                    )
+                    return ExternalTool({"name": model_name(alias, name),
+                                         "description": tool.description or name,
+                                         "parameters": parameters}, invoke)
+
+                return [build(name) for name in sorted(tools)]
+        except (HomeAssistantError, httpx2.HTTPError, MCPError, TimeoutError, ExceptionGroup) as exc:
+            _LOGGER.warning("MCP server %s discovery failed: %s", alias, type(exc).__name__)
+            return []
+
+    results = await asyncio.gather(*(load(alias, servers[alias]) for alias in sorted(servers)))
+    return [tool for server in results for tool in server]

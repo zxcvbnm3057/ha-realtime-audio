@@ -1,0 +1,76 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "设置 Realtime Voice",
+        "description": "至少选择一个模型提供方并填写对应的 API Key。完成后可在集成的「重新配置」菜单中添加外部 MCP 工具。",
+        "data": {
+          "enabled_providers": "启用的模型提供方",
+          "openai_api_key": "OpenAI API Key",
+          "openai_model": "OpenAI 模型",
+          "openai_voice": "OpenAI 音色",
+          "qwen_api_key": "千问 API Key",
+          "qwen_model": "千问模型",
+          "qwen_voice": "千问音色",
+          "instructions": "助手指令",
+          "device_control": "允许控制已向 Assist 暴露的 HA 设备",
+          "conversation_idle_seconds": "模型回复超时（秒）"
+        }
+      },
+      "reconfigure": {
+        "title": "重新配置 Realtime Voice",
+        "menu_options": {
+          "providers": "模型与语音设置",
+          "mcp_server": "添加或替换 MCP 服务器",
+          "remove_mcp": "移除 MCP 服务器"
+        }
+      },
+      "providers": {
+        "title": "模型与语音设置",
+        "description": "已启用的提供方可将 API Key 留空以保留原值。取消启用会移除该提供方的配置。",
+        "data": {
+          "enabled_providers": "启用的模型提供方",
+          "openai_api_key": "OpenAI API Key",
+          "openai_model": "OpenAI 模型",
+          "openai_voice": "OpenAI 音色",
+          "qwen_api_key": "千问 API Key",
+          "qwen_model": "千问模型",
+          "qwen_voice": "千问音色",
+          "instructions": "助手指令",
+          "device_control": "允许控制已向 Assist 暴露的 HA 设备",
+          "conversation_idle_seconds": "模型回复超时（秒）"
+        }
+      },
+      "mcp_server": {
+        "title": "添加或替换 MCP 服务器",
+        "description": "使用已有别名会替换该服务器的配置。若使用 HA 官方 MCP Client 授权，请选择 ha_api，并在端点中填写 HA 注册的 MCP 工具集 ID。",
+        "data": {
+          "alias": "服务器别名",
+          "endpoint": "MCP 地址或 HA MCP 工具集 ID",
+          "tools": "允许调用的工具名（用英文逗号分隔）",
+          "transport": "传输协议",
+          "auth_type": "认证方式",
+          "token": "Bearer Token",
+          "header": "API Key 请求头（默认 X-API-Key）",
+          "key": "API Key",
+          "username": "Basic Auth 用户名",
+          "password": "Basic Auth 密码"
+        }
+      },
+      "remove_mcp": {
+        "title": "移除 MCP 服务器",
+        "data": {"alias": "服务器"}
+      }
+    },
+    "error": {
+      "no_provider": "至少选择一个模型提供方。",
+      "missing_api_key": "请输入对应的 API Key。",
+      "invalid_settings": "请检查模型配置，并将回复超时设置为 5 至 600 秒。",
+      "invalid_mcp": "请检查别名、端点、凭据和允许调用的工具。带凭据的直连端点须使用 HTTPS，最多可配置 8 个服务器。"
+    },
+    "abort": {
+      "already_configured": "Realtime Voice 已配置。",
+      "no_mcp_servers": "当前没有可移除的 MCP 服务器。"
+    }
+  }
+}

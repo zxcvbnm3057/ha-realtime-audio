@@ -1,0 +1,135 @@
+import asyncio
+import importlib
+from pathlib import Path
+import sys
+from types import ModuleType
+import unittest
+from unittest.mock import patch
+
+package = ModuleType("realtime_voice_test")
+package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components" / "realtime_voice")]
+sys.modules[package.__name__] = package
+providers = importlib.import_module(f"{package.__name__}.providers")
+bridge = importlib.import_module(f"{package.__name__}.bridge")
+
+
+class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_barge_in_clears_playback_without_discarding_next_reply(self):
+        finished = asyncio.Event()
+        output = []
+
+        async def incoming():
+            yield b"\0\0"
+            await finished.wait()
+
+        async def upstream():
+            for event in (
+                {"type": "input_audio_buffer.committed", "item_id": "u1"},
+                {"type": "response.created", "response": {"id": "old"}},
+                {"type": "response.audio.delta", "response_id": "old", "delta": "AQI="},
+                {"type": "input_audio_buffer.speech_started"},
+                {"type": "response.created", "response": {"id": "new"}},
+                {"type": "response.audio.delta", "response_id": "new", "delta": "AwQ="},
+                {"type": "response.audio.delta", "response_id": "old", "delta": "BQY="},
+                {"type": "response.done", "response": {"id": "old", "status": "cancelled"}},
+                {"type": "conversation.item.input_audio_transcription.completed", "item_id": "u1", "transcript": "hello"},
+            ):
+                yield event
+            finished.set()
+            await asyncio.Event().wait()
+
+        async def record(message):
+            output.append(message)
+
+        async def unexpected(_):
+            self.fail("Unexpected tool call")
+
+        provider = providers.QwenRealtime(providers.Settings("test", "qwen", "voice"))
+        session = providers.RealtimeSession(provider, record, upstream())
+        await bridge.VoiceBridge(session, 16000, "smart_turn_v2").run(
+            incoming(), record, record, unexpected, 5,
+        )
+        self.assertEqual(
+            [x for x in output if isinstance(x, bytes) or x["type"] == "clear_audio"],
+            [b"\x01\x02", {"type": "clear_audio"}, b"\x03\x04"],
+        )
+        self.assertIn({"type": "input_committed", "item_id": "u1"}, output)
+        self.assertIn({"type": "user_text", "text": "hello", "response_id": "", "item_id": "u1"}, output)
+
+    async def test_input_and_text_do_not_extend_model_deadline(self):
+        async def incoming():
+            yield b"\0\0" * 1600
+            yield {"type": "commit"}
+            await asyncio.Event().wait()
+
+        async def upstream():
+            yield {"type": "response.audio_transcript.delta", "response_id": "r", "delta": "hi"}
+            await asyncio.Event().wait()
+
+        sent = []
+
+        async def record(message):
+            sent.append(message)
+
+        provider = providers.QwenRealtime(providers.Settings("test", "qwen", "voice"))
+        session = providers.RealtimeSession(provider, record, upstream())
+        with self.assertRaisesRegex(providers.ProviderError, "model_reply_timeout"):
+            await bridge.VoiceBridge(session, 16000, "manual").run(
+                incoming(), record, record, record, 0.05,
+            )
+        self.assertIn({"type": "response.create"}, sent)
+
+    async def test_reply_audio_extends_deadline_and_tool_result_uses_same_session(self):
+        finished = asyncio.Event()
+        deadlines = []
+        timeout_at = asyncio.timeout_at
+
+        def record_timeout(deadline):
+            timeout = timeout_at(deadline)
+            reschedule = timeout.reschedule
+
+            def record_reschedule(new_deadline):
+                deadlines.append(new_deadline)
+                reschedule(new_deadline)
+
+            timeout.reschedule = record_reschedule
+            return timeout
+
+        async def incoming():
+            yield b"\x00\x00"
+            await finished.wait()
+
+        async def upstream():
+            yield {"type": "response.done", "response": {"id": "r1", "status": "completed", "output": [
+                {"type": "function_call", "call_id": "c1", "name": "lamp", "arguments": "{}"},
+            ]}}
+            yield {"type": "response.output_audio.delta", "response_id": "r2", "delta": "AQI="}
+            yield {"type": "response.output_audio.delta", "response_id": "r2", "delta": "AwQ="}
+            finished.set()
+            await asyncio.Event().wait()
+
+        sent = []
+
+        async def record(message):
+            sent.append(message)
+
+        async def call_tool(call):
+            self.assertEqual(call.name, "lamp")
+            return {"ok": True}
+
+        provider = providers.OpenAIRealtime(providers.Settings("test", "gpt-realtime", "marin"))
+        session = providers.RealtimeSession(provider, record, upstream())
+        with patch.object(asyncio, "timeout_at", record_timeout):
+            await bridge.VoiceBridge(session, 16000, "manual").run(
+                incoming(), record, record, call_tool, 5,
+            )
+        self.assertEqual(len(deadlines), 3)
+        self.assertGreaterEqual(deadlines[2], deadlines[1])
+        self.assertGreaterEqual(deadlines[1], deadlines[0])
+        self.assertEqual(sent[0], {"type": "input_audio_buffer.append", "audio": "AAA="})
+        self.assertEqual(sent[1], {"type": "response_done", "response_id": "r1"})
+        self.assertEqual(sent[2]["item"]["call_id"], "c1")
+        self.assertEqual(sent[3:], [
+            {"type": "response.create"},
+            b"\x01\x02", b"\x03\x04",
+        ])

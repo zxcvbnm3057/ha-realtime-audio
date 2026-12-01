@@ -1,0 +1,71 @@
+import importlib
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import httpx2
+import voluptuous as vol
+
+from test_turn import package
+
+mcp_config = importlib.import_module(f"{package.__name__}.mcp_config")
+mcp_tools = importlib.import_module(f"{package.__name__}.mcp_tools")
+
+
+class McpConfigTests(unittest.TestCase):
+    def test_static_auth_config_builds_expected_headers(self):
+        cases = (
+            ({"type": "none"}, {}),
+            ({"type": "bearer", "token": "example"}, {"Authorization": "Bearer example"}),
+            ({"type": "api_key", "key": "example"}, {"X-API-Key": "example"}),
+            ({"type": "basic", "username": "user", "password": "pass"},
+             {"authorization": "Basic dXNlcjpwYXNz"}),
+        )
+        for config, expected in cases:
+            with self.subTest(auth=config["type"]):
+                server = mcp_config.MCP_SERVERS_SCHEMA({"example": {
+                    "url": "https://example.invalid/mcp", "auth": config, "tools": ["lookup"],
+                }})["example"]
+                headers, auth = mcp_tools.request_auth(server)
+                if auth is not None:
+                    request = httpx2.Request("POST", server["url"])
+                    headers = {"authorization": next(auth.auth_flow(request)).headers["authorization"]}
+                self.assertEqual(headers, expected)
+
+    def test_rejects_plain_http_credentials_and_non_mcp_api(self):
+        for config in (
+            {"url": "http://example.invalid/mcp", "auth": {"type": "bearer", "token": "example"}},
+            {"ha_api": "homeassistant"},
+        ):
+            with self.assertRaises(vol.Invalid):
+                mcp_config.MCP_SERVERS_SCHEMA({"example": {**config, "tools": ["lookup"]}})
+
+
+class McpToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_allowlist_matches_paginated_names_and_dispatches_original_name(self):
+        calls = []
+        schema = {"type": "object"}
+
+        class Server:
+            async def list_tools(self, *, params):
+                name = "other" if params is None else "events.list"
+                return SimpleNamespace(
+                    tools=[SimpleNamespace(name=name, description=None, input_schema=schema)],
+                    next_cursor="next" if params is None else None,
+                )
+
+            async def call_tool(self, name, arguments):
+                calls.append((name, arguments))
+                return SimpleNamespace(is_error=False, model_dump=lambda **_: {"content": []})
+
+        @asynccontextmanager
+        async def connect(_):
+            yield Server()
+
+        with patch.object(mcp_tools, "remote_session", connect):
+            tools = await mcp_tools._remote_tools("calendar", {"tools": ["events.list"]})
+            self.assertEqual(len(tools), 1)
+            self.assertRegex(tools[0].schema["name"], r"^[A-Za-z0-9_-]{1,64}$")
+            self.assertEqual(await tools[0].invoke({"day": 1}), {"result": {"content": []}, "error": False})
+        self.assertEqual(calls, [("events.list", {"day": 1})])

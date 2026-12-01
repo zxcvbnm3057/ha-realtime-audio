@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Realtime Voice</title>
+<main>
+  <h1>Realtime Voice</h1>
+  <label>HA 管理员访问令牌 <input id="token" type="password" autocomplete="off"></label>
+  <button id="load">获取模型</button>
+  <label>模型 <select id="provider"></select></label>
+  <label>对话模式 <select id="mode">
+    <option value="auto">自动轮次</option>
+    <option value="manual">手动提交</option>
+  </select></label>
+  <button id="connect" disabled>连接</button>
+  <button id="speak" disabled>开始说话</button>
+  <button id="stop" disabled>断开</button>
+  <p id="status" role="status"></p>
+  <pre id="transcript"></pre>
+</main>
+<script type="module" src="/realtime_voice/client.js"></script>
+</html>

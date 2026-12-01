@@ -1,0 +1,13 @@
+{
+  "domain": "realtime_voice",
+  "name": "Realtime Voice",
+  "version": "0.1.0",
+  "config_flow": true,
+  "single_config_entry": true,
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "dependencies": ["conversation", "http", "llm"],
+  "after_dependencies": ["mcp"],
+  "requirements": ["mcp==2.3.0"],
+  "codeowners": []
+}

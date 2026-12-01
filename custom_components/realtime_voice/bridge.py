@@ -1,0 +1,156 @@
+"""Transport-neutral voice stream and tool dispatch."""
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+import json
+
+from .audio import Resampler
+from .providers import Json, ProviderError, RealtimeSession, ToolCall
+
+MIN_INPUT_MS = 100
+MAX_FRAME_BYTES = 65536
+MAX_TOOL_CALLS = 32
+
+
+class ClientError(Exception):
+    """A voice client protocol error."""
+
+
+class VoiceBridge:
+    def __init__(self, session: RealtimeSession, rate: int, mode: str) -> None:
+        self.session = session
+        self.mode = mode
+        self.minimum_bytes = 2 * session.provider.input_rate * MIN_INPUT_MS // 1000
+        self.resampler = Resampler(rate, session.provider.input_rate)
+        self.buffered = 0
+        self.busy = False
+        self.active_response = ""
+        self.interrupted: set[str] = set()
+        self.last_audio_response = ""
+
+    async def run(
+        self,
+        incoming: AsyncIterator[Json | bytes],
+        send_json: Callable[[Json], Awaitable[None]],
+        send_audio: Callable[[bytes], Awaitable[None]],
+        call_tool: Callable[[ToolCall], Awaitable[Json]],
+        reply_idle_seconds: float,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + reply_idle_seconds
+        timeout = asyncio.timeout_at(deadline)
+
+        async def upload() -> None:
+            async for message in incoming:
+                if isinstance(message, bytes):
+                    if not message or len(message) % 2 or len(message) > MAX_FRAME_BYTES:
+                        raise ClientError("invalid_audio_frame")
+                    if self.mode == "manual" and self.busy:
+                        await send_json({"type": "error", "code": "response_in_progress"})
+                        continue
+                    if data := self.resampler.convert(message):
+                        await self.session.audio(data)
+                        if self.mode == "manual":
+                            self.buffered += len(data)
+                    continue
+                command = message.get("type")
+                if command == "commit" and self.mode == "manual":
+                    if self.busy or self.buffered < self.minimum_bytes:
+                        code = "response_in_progress" if self.busy else "audio_too_short"
+                        await send_json({"type": "error", "code": code})
+                        continue
+                    self.busy = True
+                    self.buffered = 0
+                    self.resampler = Resampler(self.resampler.source_rate, self.resampler.target_rate)
+                    await self.session.commit()
+                elif command == "cancel" and self.mode == "manual":
+                    if self.active_response and self.active_response not in self.interrupted:
+                        self.interrupted.add(self.active_response)
+                        await self.session.cancel()
+                    self.last_audio_response = ""
+                    await send_json({"type": "clear_audio"})
+                else:
+                    raise ClientError("invalid_command")
+
+        async def download() -> None:
+            seen: set[str] = set()
+            async for event in self.session.events():
+                if event.kind == "audio" and isinstance(event.data, bytes) and event.data:
+                    now = loop.time()
+                    expires_at = timeout.when()
+                    if expires_at is not None and now >= expires_at:
+                        raise ProviderError("model_reply_timeout")
+                    timeout.reschedule(now + reply_idle_seconds)
+                    if event.response_id not in self.interrupted:
+                        self.last_audio_response = event.response_id
+                        await send_audio(event.data)
+                elif event.kind in ("user_text", "assistant_text"):
+                    if event.response_id not in self.interrupted:
+                        await send_json({"type": event.kind, "text": event.data,
+                                         "response_id": event.response_id, "item_id": event.item_id})
+                elif event.kind == "input_committed":
+                    await send_json({"type": event.kind, "item_id": event.item_id})
+                elif event.kind == "response_started":
+                    self.active_response = event.response_id
+                    await send_json({"type": event.kind, "response_id": event.response_id})
+                elif event.kind == "speech_started":
+                    if self.active_response:
+                        self.interrupted.add(self.active_response)
+                    if self.last_audio_response:
+                        self.last_audio_response = ""
+                        await send_json({"type": "clear_audio"})
+                    await send_json({"type": event.kind})
+                elif event.kind == "speech_stopped":
+                    await send_json({"type": event.kind})
+                elif event.kind in ("completed", "cancelled"):
+                    if self.active_response == event.response_id:
+                        self.active_response = ""
+                    interrupted = event.response_id in self.interrupted
+                    self.interrupted.discard(event.response_id)
+                    if interrupted or event.kind == "cancelled":
+                        if self.last_audio_response == event.response_id:
+                            self.last_audio_response = ""
+                            await send_json({"type": "clear_audio"})
+                        if self.mode == "manual":
+                            self.busy = False
+                        await send_json({"type": "turn_done", "status": "cancelled",
+                                         "response_id": event.response_id})
+                        continue
+                    if isinstance(event.data, tuple) and event.data:
+                        results = []
+                        for call in event.data:
+                            if call.call_id in seen or len(seen) >= MAX_TOOL_CALLS:
+                                raise ProviderError("tool_call_limit_or_duplicate")
+                            seen.add(call.call_id)
+                            results.append((call.call_id, await call_tool(call)))
+                        await send_json({"type": "response_done", "response_id": event.response_id})
+                        await self.session.tool_results(results)
+                        continue
+                    self.busy = False
+                    await send_json({"type": "turn_done", "status": event.kind,
+                                     "response_id": event.response_id})
+
+        tasks = (asyncio.create_task(upload()), asyncio.create_task(download()))
+        try:
+            async with timeout:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+        except TimeoutError as exc:
+            if timeout.expired():
+                raise ProviderError("model_reply_timeout") from exc
+            raise
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def json_object(data: str) -> Json:
+    try:
+        result = json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise ClientError("invalid_json") from exc
+    if not isinstance(result, dict):
+        raise ClientError("expected_json_object")
+    return result
