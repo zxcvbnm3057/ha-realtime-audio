@@ -3,7 +3,10 @@
     "step": {
       "user": {
         "title": "设置 Realtime Voice",
-        "description": "选择当前使用的模型提供方并填写 API Key，也可以同时保存另一提供方的凭据。",
+        "description": "选择当前使用的模型提供方并填写 API Key。",
+        "data_description": {
+          "device_control": "直接调用 Home Assistant 的 Assist 工具。若希望通过已配置的 MCP 服务器控制设备，请关闭此开关。"
+        },
         "data": {
           "active_provider": "当前模型提供方",
           "openai_api_key": "OpenAI API Key",
@@ -13,7 +16,7 @@
           "qwen_model": "千问模型",
           "qwen_voice": "千问音色",
           "instructions": "助手指令",
-          "device_control": "允许控制已向 Assist 暴露的 HA 设备",
+          "device_control": "启用 Assist 直接控制设备",
           "conversation_idle_seconds": "模型回复超时（秒）"
         }
       },
@@ -29,6 +32,9 @@
       "providers": {
         "title": "模型与语音设置",
         "description": "API Key 留空会保留已保存的凭据。切换提供方会保留两边的设置。",
+        "data_description": {
+          "device_control": "直接调用 Home Assistant 的 Assist 工具。若希望通过已配置的 MCP 服务器控制设备，请关闭此开关。"
+        },
         "data": {
           "active_provider": "当前模型提供方",
           "openai_api_key": "OpenAI API Key",
@@ -38,15 +44,16 @@
           "qwen_model": "千问模型",
           "qwen_voice": "千问音色",
           "instructions": "助手指令",
-          "device_control": "允许控制已向 Assist 暴露的 HA 设备",
+          "device_control": "启用 Assist 直接控制设备",
           "conversation_idle_seconds": "模型回复超时（秒）"
         }
       },
       "mcp_server": {
         "title": "第 1 步（共 3 步）· 连接 MCP 服务器",
-        "description": "Home Assistant 会测试连接并读取工具列表。若使用 HA 官方 MCP Client 授权，请选择 ha_api，并在端点中填写 HA 注册的 MCP 工具集 ID。",
+        "description": "选择认证方式后填写对应信息。Home Assistant 会测试连接并读取工具列表。",
         "data": {
-          "endpoint": "MCP 地址或 HA MCP 工具集 ID",
+          "endpoint": "MCP 服务器地址",
+          "ha_api": "HA MCP Client 注册的工具集 ID",
           "transport": "传输协议",
           "auth_type": "认证方式",
           "token": "Bearer Token",

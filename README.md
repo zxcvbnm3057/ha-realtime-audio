@@ -6,7 +6,7 @@
 
 1. 将 `custom_components/realtime_voice` 放入 HA 配置目录并重启 HA。
 2. 打开 **设置 → 设备与服务 → 添加集成**，搜索 **Realtime Voice**。
-3. 用单选按钮选择当前提供方，填写对应的 API Key。也可以同时保存另一家的凭据。可以在同一页面设置模型、音色、助手指令、设备控制和回复超时。
+3. 用单选按钮选择当前提供方，填写显示的 API Key、模型和音色。切换提供方后会显示对应字段。助手指令、设备控制和回复超时是共用设置。
 
 后续可在集成条目的菜单中选择 **重新配置**。已经保存的 API Key 可留空，切换提供方会保留原凭据和模型设置。旧配置会默认使用第一个已保存的提供方。保存后 HA 会重新加载集成并断开现有语音连接。千问使用[千问 AI 平台](https://platform.qianwenai.com/docs/developer-guides/speech/qwen-audio-realtime)的 Key。
 
@@ -28,11 +28,13 @@
 
 ## 外部 MCP 工具
 
-打开 **重新配置 → 添加或替换 MCP 服务器**。第一页填写端点、传输方式和认证信息。连接测试和工具发现成功后，第二页勾选允许调用的工具。第三页填写服务器名称并保存。使用已有名称会替换对应配置。HA 执行工具，并将结果交给模型生成回复。
+打开 **重新配置 → 添加或替换 MCP 服务器**。第一页按所选认证方式显示连接字段。连接测试和工具发现成功后，第二页勾选允许调用的工具。第三页填写服务器名称并保存。使用已有名称会替换对应配置。HA 执行工具，并将结果交给模型生成回复。
 
 直连支持 `streamable_http`（默认）和 `sse`。认证支持 `none`、`bearer`、`api_key` 和 `basic`。带凭据的直连端点使用 HTTPS。
 
 OAuth 服务先在 HA 的「设备与服务」中添加 [Model Context Protocol Client](https://www.home-assistant.io/integrations/mcp/) 并完成授权。随后在插件中选择 `ha_api`，将 HA 注册的 MCP 工具集 ID 填入端点。手动添加的集成使用 `mcp-<配置条目 ID>`。HA 负责令牌刷新和重新授权。
+
+如果要通过本机 HA 的内置 MCP Server 控制设备，先在 **设置 → 系统 → AI** 启用 Model Context Protocol，复制 **Device control** 工具集的 HTTPS 地址（通常以 `/api/mcp/assist` 结尾）。在 Realtime Voice 中以 `streamable_http` 和 `bearer` 添加该地址，使用 HA 长期访问令牌，勾选所需工具。然后在「模型与语音设置」关闭「启用 Assist 直接控制设备」，让设备操作只经已配置的 MCP 工具执行。[HA MCP Server 文档](https://www.home-assistant.io/integrations/mcp_server/)
 
 ## 原生 Assist 兼容性
 

@@ -3,7 +3,10 @@
     "step": {
       "user": {
         "title": "Set up Realtime Voice",
-        "description": "Select the active provider and enter its API key. You can also save credentials for the other provider here.",
+        "description": "Select the active provider and enter its API key.",
+        "data_description": {
+          "device_control": "Uses Home Assistant Assist tools directly. Turn this off if you want device control through an MCP server configured in Realtime Voice."
+        },
         "data": {
           "active_provider": "Active provider",
           "openai_api_key": "OpenAI API key",
@@ -13,7 +16,7 @@
           "qwen_model": "Qwen model",
           "qwen_voice": "Qwen voice",
           "instructions": "Assistant instructions",
-          "device_control": "Allow control of exposed Home Assistant devices",
+          "device_control": "Enable direct Assist device control",
           "conversation_idle_seconds": "Model reply timeout (seconds)"
         }
       },
@@ -29,6 +32,9 @@
       "providers": {
         "title": "Models and voice settings",
         "description": "Leave API keys blank to keep saved credentials. Switching providers keeps both providers' settings.",
+        "data_description": {
+          "device_control": "Uses Home Assistant Assist tools directly. Turn this off if you want device control through an MCP server configured in Realtime Voice."
+        },
         "data": {
           "active_provider": "Active provider",
           "openai_api_key": "OpenAI API key",
@@ -38,15 +44,16 @@
           "qwen_model": "Qwen model",
           "qwen_voice": "Qwen voice",
           "instructions": "Assistant instructions",
-          "device_control": "Allow control of exposed Home Assistant devices",
+          "device_control": "Enable direct Assist device control",
           "conversation_idle_seconds": "Model reply timeout (seconds)"
         }
       },
       "mcp_server": {
         "title": "Step 1 of 3: Connect to the MCP server",
-        "description": "Home Assistant will test the connection and load the tool list. For HA MCP Client authorization, select ha_api and enter the registered MCP tool set ID as the endpoint.",
+        "description": "Choose an authentication method. Home Assistant will test the connection and load the tool list.",
         "data": {
-          "endpoint": "MCP URL or HA MCP tool set ID",
+          "endpoint": "MCP server URL",
+          "ha_api": "Registered HA MCP Client tool set ID",
           "transport": "Transport",
           "auth_type": "Authentication",
           "token": "Bearer token",

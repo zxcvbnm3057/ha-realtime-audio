@@ -10,6 +10,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import Context
+from homeassistant.data_entry_flow import Optional, Required
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from homeassistant.helpers.selector import SelectSelector, TextSelector
@@ -98,10 +99,12 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
                 ], "mode": "list"}),
         }
         for name, provider in PROVIDERS.items():
-            fields[p.Optional(f"{name}_api_key")] = PASSWORD
+            visible = {"field": "active_provider", "value": name}
+            fields[Optional(f"{name}_api_key", visible=visible)] = PASSWORD
             for field in ("model", "voice"):
                 key = f"{name}_{field}"
-                fields[p.Optional(key, default=values.get(key, existing.get(name, {}).get(field, getattr(provider, field))))] = str
+                default = values.get(key, existing.get(name, {}).get(field, getattr(provider, field)))
+                fields[Optional(key, default=default, visible=visible)] = str
         fields.update({
             p.Required("instructions", default=values.get("instructions", saved.get("instructions", DEFAULT_PROMPT))):
                 TextSelector({"multiline": True}),
@@ -117,7 +120,7 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             if values["auth_type"] == "ha_api":
-                server = {"ha_api": values["endpoint"].strip()}
+                server = {"ha_api": values["ha_api"].strip()}
             else:
                 auth_type = values["auth_type"]
                 auth = {"type": auth_type}
@@ -144,18 +147,27 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
                         return await self.async_step_mcp_tools()
                     errors["base"] = "no_tools_found"
 
-        return self.async_show_form(step_id="mcp_server", errors=errors, data_schema=p.Schema({
-            p.Required("endpoint", description={"suggested_value": values.get("endpoint", "")}): str,
-            p.Required("transport", default=values.get("transport", "streamable_http")):
-                SelectSelector({"options": ["streamable_http", "sse"]}),
+        direct = {"field": "auth_type", "operator": "not_eq", "value": "ha_api"}
+        schema = p.Schema({
             p.Required("auth_type", default=values.get("auth_type", "none")):
-                SelectSelector({"options": ["none", "bearer", "api_key", "basic", "ha_api"]}),
-            p.Optional("token"): PASSWORD,
-            p.Optional("header"): str,
-            p.Optional("key"): PASSWORD,
-            p.Optional("username"): str,
-            p.Optional("password"): PASSWORD,
-        }))
+                SelectSelector({"options": ["none", "bearer", "api_key", "basic", "ha_api"], "mode": "list"}),
+            Required("endpoint", visible=direct): str,
+            Required("transport", default="streamable_http", visible=direct):
+                SelectSelector({"options": ["streamable_http", "sse"]}),
+            Required("ha_api", visible={"field": "auth_type", "value": "ha_api"}): str,
+            Required("token", visible={"field": "auth_type", "value": "bearer"}): PASSWORD,
+            Optional("header", visible={"field": "auth_type", "value": "api_key"}): str,
+            Required("key", visible={"field": "auth_type", "value": "api_key"}): PASSWORD,
+            Required("username", visible={"field": "auth_type", "value": "basic"}): str,
+            Required("password", visible={"field": "auth_type", "value": "basic"}): PASSWORD,
+        })
+        return self.async_show_form(
+            step_id="mcp_server", errors=errors, last_step=False,
+            data_schema=self.add_suggested_values_to_schema(schema, {
+                key: values[key] for key in ("endpoint", "transport", "ha_api", "header", "username")
+                if key in values
+            }),
+        )
 
     async def _list_mcp_tools(self, connection: dict[str, Any]) -> list[str]:
         if "ha_api" in connection:
@@ -175,7 +187,7 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._selected_tools = selected
                 return await self.async_step_mcp_name()
             errors["tools"] = "invalid_tool_selection"
-        return self.async_show_form(step_id="mcp_tools", errors=errors, data_schema=p.Schema({
+        return self.async_show_form(step_id="mcp_tools", errors=errors, last_step=False, data_schema=p.Schema({
             p.Required("tools", default=selected): SelectSelector({
                 "options": self._mcp_tools, "multiple": True, "mode": "list",
             }),
