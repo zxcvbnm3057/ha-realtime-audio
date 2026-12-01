@@ -3,9 +3,9 @@
     "step": {
       "user": {
         "title": "Set up Realtime Voice",
-        "description": "Select at least one provider and enter its API key. Configure external MCP tools from the integration's Reconfigure menu after setup.",
+        "description": "Select the active provider and enter its API key. You can also save credentials for the other provider here.",
         "data": {
-          "enabled_providers": "Enabled providers",
+          "active_provider": "Active provider",
           "openai_api_key": "OpenAI API key",
           "openai_model": "OpenAI model",
           "openai_voice": "OpenAI voice",
@@ -19,6 +19,7 @@
       },
       "reconfigure": {
         "title": "Reconfigure Realtime Voice",
+        "description": "[Open voice chat]({chat_url}).",
         "menu_options": {
           "providers": "Models and voice settings",
           "mcp_server": "Add or replace an MCP server",
@@ -27,9 +28,9 @@
       },
       "providers": {
         "title": "Models and voice settings",
-        "description": "Leave an API key blank to keep the saved key for an enabled provider. Disabling a provider removes its settings.",
+        "description": "Leave API keys blank to keep saved credentials. Switching providers keeps both providers' settings.",
         "data": {
-          "enabled_providers": "Enabled providers",
+          "active_provider": "Active provider",
           "openai_api_key": "OpenAI API key",
           "openai_model": "OpenAI model",
           "openai_voice": "OpenAI voice",
@@ -42,12 +43,10 @@
         }
       },
       "mcp_server": {
-        "title": "Add or replace an MCP server",
-        "description": "An existing alias replaces that server's settings. For HA MCP Client authorization, select ha_api and enter the registered MCP tool set ID as the endpoint.",
+        "title": "Step 1 of 3: Connect to the MCP server",
+        "description": "Home Assistant will test the connection and load the tool list. For HA MCP Client authorization, select ha_api and enter the registered MCP tool set ID as the endpoint.",
         "data": {
-          "alias": "Server alias",
           "endpoint": "MCP URL or HA MCP tool set ID",
-          "tools": "Allowed tool names (comma-separated)",
           "transport": "Transport",
           "auth_type": "Authentication",
           "token": "Bearer token",
@@ -57,16 +56,32 @@
           "password": "Basic Auth password"
         }
       },
+      "mcp_tools": {
+        "title": "Step 2 of 3: Select MCP tools",
+        "description": "Only the checked tools will be available to the assistant.",
+        "data": {"tools": "Allowed tools"}
+      },
+      "mcp_name": {
+        "title": "Step 3 of 3: Name the MCP server",
+        "description": "Use an existing name to replace that server's configuration.",
+        "data": {"name": "Server name"}
+      },
       "remove_mcp": {
         "title": "Remove an MCP server",
         "data": {"alias": "Server"}
       }
     },
     "error": {
-      "no_provider": "Select at least one provider.",
       "missing_api_key": "Enter an API key for this provider.",
       "invalid_settings": "Check the provider settings and enter a reply timeout between 5 and 600 seconds.",
-      "invalid_mcp": "Check the alias, endpoint, credentials and allowed tool names. Direct connections with credentials require HTTPS. Up to eight servers can be configured."
+      "invalid_mcp": "Check the endpoint and credentials. Direct connections with credentials require HTTPS.",
+      "mcp_connection_failed": "Could not connect to the MCP server or load its tool list.",
+      "no_tools_found": "The MCP server did not return any supported tools.",
+      "invalid_tool_selection": "Select 1 to 64 tools from the discovered list.",
+      "invalid_mcp_name": "Enter a name of up to 40 characters. Up to eight servers can be saved."
+    },
+    "create_entry": {
+      "default": "[Open Realtime Voice chat]({chat_url}). Use a Home Assistant administrator access token to connect."
     },
     "abort": {
       "already_configured": "Realtime Voice is already configured.",

@@ -16,7 +16,7 @@ from mcp import MCPError
 from mcp.client.session import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import PaginatedRequestParams
+from mcp.types import PaginatedRequestParams, Tool
 
 from .providers import Json
 
@@ -77,6 +77,22 @@ async def remote_session(config: Json) -> AsyncIterator[ClientSession]:
         yield session
 
 
+async def iter_remote_tools(session: ClientSession) -> AsyncIterator[Tool]:
+    params = None
+    for _ in range(20):
+        page = await session.list_tools(params=params)
+        for tool in page.tools:
+            yield tool
+        if not page.next_cursor:
+            return
+        params = PaginatedRequestParams(cursor=page.next_cursor)
+    raise ToolListError("MCP tool list exceeded the pagination limit")
+
+
+class ToolListError(Exception):
+    """The MCP tool list could not be loaded completely."""
+
+
 async def _remote_tools(alias: str, config: Json) -> list[ExternalTool]:
     def build(name: str, description: str, parameters: Json) -> ExternalTool:
         async def invoke(arguments: Json) -> Json:
@@ -95,15 +111,11 @@ async def _remote_tools(alias: str, config: Json) -> list[ExternalTool]:
     allowed = set(config["tools"])
     found = {}
     async with remote_session(config) as session:
-        params = None
-        for _ in range(20):
-            page = await session.list_tools(params=params)
-            for tool in page.tools:
-                if tool.name in allowed:
-                    found[tool.name] = build(tool.name, tool.description or tool.name, tool.input_schema)
-            if not page.next_cursor or found.keys() == allowed:
+        async for tool in iter_remote_tools(session):
+            if tool.name in allowed:
+                found[tool.name] = build(tool.name, tool.description or tool.name, tool.input_schema)
+            if found.keys() == allowed:
                 break
-            params = PaginatedRequestParams(cursor=page.next_cursor)
     _warn_missing(alias, allowed - found.keys())
     return [found[name] for name in sorted(found)]
 
@@ -152,7 +164,7 @@ async def discover(
                                          "parameters": parameters}, invoke)
 
                 return [build(name) for name in sorted(tools)]
-        except (HomeAssistantError, httpx2.HTTPError, MCPError, TimeoutError, ExceptionGroup) as exc:
+        except (HomeAssistantError, httpx2.HTTPError, MCPError, ToolListError, TimeoutError, ExceptionGroup) as exc:
             _LOGGER.warning("MCP server %s discovery failed: %s", alias, type(exc).__name__)
             return []
 

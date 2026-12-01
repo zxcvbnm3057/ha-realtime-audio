@@ -3,9 +3,9 @@
     "step": {
       "user": {
         "title": "设置 Realtime Voice",
-        "description": "至少选择一个模型提供方并填写对应的 API Key。完成后可在集成的「重新配置」菜单中添加外部 MCP 工具。",
+        "description": "选择当前使用的模型提供方并填写 API Key，也可以同时保存另一提供方的凭据。",
         "data": {
-          "enabled_providers": "启用的模型提供方",
+          "active_provider": "当前模型提供方",
           "openai_api_key": "OpenAI API Key",
           "openai_model": "OpenAI 模型",
           "openai_voice": "OpenAI 音色",
@@ -19,6 +19,7 @@
       },
       "reconfigure": {
         "title": "重新配置 Realtime Voice",
+        "description": "[打开语音聊天]({chat_url})。",
         "menu_options": {
           "providers": "模型与语音设置",
           "mcp_server": "添加或替换 MCP 服务器",
@@ -27,9 +28,9 @@
       },
       "providers": {
         "title": "模型与语音设置",
-        "description": "已启用的提供方可将 API Key 留空以保留原值。取消启用会移除该提供方的配置。",
+        "description": "API Key 留空会保留已保存的凭据。切换提供方会保留两边的设置。",
         "data": {
-          "enabled_providers": "启用的模型提供方",
+          "active_provider": "当前模型提供方",
           "openai_api_key": "OpenAI API Key",
           "openai_model": "OpenAI 模型",
           "openai_voice": "OpenAI 音色",
@@ -42,12 +43,10 @@
         }
       },
       "mcp_server": {
-        "title": "添加或替换 MCP 服务器",
-        "description": "使用已有别名会替换该服务器的配置。若使用 HA 官方 MCP Client 授权，请选择 ha_api，并在端点中填写 HA 注册的 MCP 工具集 ID。",
+        "title": "第 1 步（共 3 步）· 连接 MCP 服务器",
+        "description": "Home Assistant 会测试连接并读取工具列表。若使用 HA 官方 MCP Client 授权，请选择 ha_api，并在端点中填写 HA 注册的 MCP 工具集 ID。",
         "data": {
-          "alias": "服务器别名",
           "endpoint": "MCP 地址或 HA MCP 工具集 ID",
-          "tools": "允许调用的工具名（用英文逗号分隔）",
           "transport": "传输协议",
           "auth_type": "认证方式",
           "token": "Bearer Token",
@@ -57,16 +56,32 @@
           "password": "Basic Auth 密码"
         }
       },
+      "mcp_tools": {
+        "title": "第 2 步（共 3 步）· 选择 MCP 工具",
+        "description": "只有勾选的工具可供助手调用。",
+        "data": {"tools": "允许调用的工具"}
+      },
+      "mcp_name": {
+        "title": "第 3 步（共 3 步）· 为 MCP 服务器命名",
+        "description": "输入已有名称可替换对应服务器的配置。",
+        "data": {"name": "服务器名称"}
+      },
       "remove_mcp": {
         "title": "移除 MCP 服务器",
         "data": {"alias": "服务器"}
       }
     },
     "error": {
-      "no_provider": "至少选择一个模型提供方。",
       "missing_api_key": "请输入对应的 API Key。",
       "invalid_settings": "请检查模型配置，并将回复超时设置为 5 至 600 秒。",
-      "invalid_mcp": "请检查别名、端点、凭据和允许调用的工具。带凭据的直连端点须使用 HTTPS，最多可配置 8 个服务器。"
+      "invalid_mcp": "请检查端点和凭据。带凭据的直连端点须使用 HTTPS。",
+      "mcp_connection_failed": "无法连接 MCP 服务器或读取工具列表。",
+      "no_tools_found": "MCP 服务器没有返回可用工具。",
+      "invalid_tool_selection": "请从发现的工具中勾选 1 至 64 项。",
+      "invalid_mcp_name": "请输入不超过 40 个字符的名称。最多可以保存 8 个服务器。"
+    },
+    "create_entry": {
+      "default": "[打开 Realtime Voice 语音聊天]({chat_url})。连接时请使用 Home Assistant 管理员访问令牌。"
     },
     "abort": {
       "already_configured": "Realtime Voice 已配置。",

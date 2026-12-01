@@ -49,6 +49,7 @@ async function ticket() {
   const response = await fetch('/api/realtime_voice/ticket', {
     method: 'POST', headers: { Authorization: `Bearer ${token.value.trim()}` },
   });
+  if (response.status === 503) throw new Error('请先添加并启用 Realtime Voice 集成');
   if (!response.ok) throw new Error(`HA HTTP ${response.status}`);
   return response.json();
 }
@@ -56,9 +57,9 @@ async function ticket() {
 load.onclick = async () => {
   try {
     const { providers } = await ticket();
-    provider.replaceChildren(...providers.map((name) => new Option(name, name)));
+    provider.textContent = providers[0];
     connect.disabled = false;
-    status.textContent = '请选择模型并连接';
+    status.textContent = '请选择对话模式并连接';
   } catch (error) {
     status.textContent = error.message;
   }
@@ -78,7 +79,7 @@ function disconnect(state, message) {
   state.stream?.getTracks().forEach((track) => track.stop());
   state.context?.close();
   speak.disabled = stop.disabled = true;
-  mode.disabled = provider.disabled = load.disabled = connect.disabled = false;
+  mode.disabled = load.disabled = connect.disabled = false;
   speak.textContent = '开始说话';
   status.textContent = message;
 }
@@ -104,7 +105,7 @@ connect.onclick = async () => {
     inputs: new Map(), earlyText: new Map(), replies: new Map(), awaitingReply: false,
   };
   current = state;
-  mode.disabled = provider.disabled = load.disabled = connect.disabled = true;
+  mode.disabled = load.disabled = connect.disabled = true;
   get('transcript').textContent = '';
   status.textContent = '正在连接';
   try {
@@ -119,16 +120,17 @@ connect.onclick = async () => {
     await state.context.audioWorklet.addModule('/realtime_voice/capture.js');
     state.capture = new AudioWorkletNode(state.context, 'realtime-capture', { numberOfOutputs: 0 });
     state.context.createMediaStreamSource(state.stream).connect(state.capture);
-    const { url } = await ticket();
+    const { url, providers: [activeProvider] } = await ticket();
+    provider.textContent = activeProvider;
     token.value = '';
     const address = new URL(url, location.href);
     address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = state.ws = new WebSocket(address);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => ws.send(JSON.stringify({
-      type: 'start', provider: provider.value, format: 'pcm_s16le',
+      type: 'start', provider: activeProvider, format: 'pcm_s16le',
       input_rate: state.context.sampleRate,
-      mode: state.mode === 'manual' ? 'manual' : provider.value === 'qwen' ? 'smart_turn_v2' : 'vad',
+      mode: state.mode === 'manual' ? 'manual' : activeProvider === 'qwen' ? 'smart_turn_v2' : 'vad',
     }));
     ws.onclose = () => disconnect(state, state.closeMessage || '连接已关闭');
     ws.onerror = () => disconnect(state, 'WebSocket 连接失败');

@@ -28,15 +28,22 @@ PROVIDER_SCHEMA = vol.Schema({
     vol.Optional("voice"): vol.All(str, vol.Length(min=1)),
 })
 
-OPTIONS_SCHEMA = vol.Schema({
+def _validate_active_provider(options: dict[str, Any]) -> dict[str, Any]:
+    if "active_provider" in options and options["active_provider"] not in options["providers"]:
+        raise vol.Invalid("Active provider needs saved credentials", path=["active_provider"])
+    return options
+
+
+OPTIONS_SCHEMA = vol.All(vol.Schema({
     vol.Required("providers"): vol.All(
         {vol.In(PROVIDERS): PROVIDER_SCHEMA}, vol.Length(min=1)
     ),
+    vol.Optional("active_provider"): vol.In(PROVIDERS),
     vol.Optional("instructions", default=DEFAULT_PROMPT): str,
     vol.Optional("device_control", default=True): bool,
     vol.Optional("mcp_servers", default=dict): MCP_SERVERS_SCHEMA,
     vol.Optional("conversation_idle_seconds", default=60): vol.All(int, vol.Range(min=5, max=600)),
-})
+}), _validate_active_provider)
 
 
 def _validate_legacy_yaml(value: Any) -> dict[str, Any]:
@@ -71,15 +78,16 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     options = OPTIONS_SCHEMA(dict(entry.data))
-    providers = {}
-    for name, provider_options in options["providers"].items():
-        provider_type = PROVIDERS[name]
-        providers[name] = provider_type(Settings(
-            provider_options["api_key"], provider_options.get("model", provider_type.model),
-            provider_options.get("voice", provider_type.voice),
-        ))
+    saved = options["providers"]
+    name = options.get("active_provider", next(iter(saved)))
+    provider_options = saved[name]
+    provider_type = PROVIDERS[name]
+    provider = provider_type(Settings(
+        provider_options["api_key"], provider_options.get("model", provider_type.model),
+        provider_options.get("voice", provider_type.voice),
+    ))
     hass.data[DOMAIN].settings = VoiceSettings(
-        providers, options["instructions"], options["device_control"],
+        {name: provider}, options["instructions"], options["device_control"],
         options["mcp_servers"], options["conversation_idle_seconds"],
     )
     return True

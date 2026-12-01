@@ -48,17 +48,24 @@ def _validate_endpoint(config: dict) -> dict:
     return config
 
 
+MCP_CONNECTION_SCHEMA = vol.Any(
+    vol.Schema({
+        vol.Required("ha_api"): vol.Match(r"^mcp-[a-zA-Z0-9_-]+\Z"),
+    }),
+    vol.All(vol.Schema({
+        vol.Required("url"): str,
+        vol.Optional("transport", default="streamable_http"): vol.In(("streamable_http", "sse")),
+        vol.Optional("auth", default=lambda: {"type": "none"}): AUTH_SCHEMA,
+    }), _validate_endpoint),
+)
+
+
+def _validate_server(config: dict) -> dict:
+    values = dict(config)
+    tools = _TOOLS(values.pop("tools", None))
+    return {**MCP_CONNECTION_SCHEMA(values), "tools": tools}
+
+
 MCP_SERVERS_SCHEMA = vol.All({
-    vol.All(str, vol.Match(r"^[a-zA-Z0-9_-]{1,40}\Z")): vol.Any(
-        vol.Schema({
-            vol.Required("ha_api"): vol.Match(r"^mcp-[a-zA-Z0-9_-]+\Z"),
-            vol.Required("tools"): _TOOLS,
-        }),
-        vol.All(vol.Schema({
-            vol.Required("url"): str,
-            vol.Optional("transport", default="streamable_http"): vol.In(("streamable_http", "sse")),
-            vol.Optional("auth", default=lambda: {"type": "none"}): AUTH_SCHEMA,
-            vol.Required("tools"): _TOOLS,
-        }), _validate_endpoint),
-    ),
+    vol.All(str, _secret, vol.Length(max=40)): _validate_server,
 }, vol.Length(max=8))

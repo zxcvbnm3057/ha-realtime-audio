@@ -1,15 +1,22 @@
 """Configure models and MCP tools from the Home Assistant UI."""
 
+import asyncio
 from typing import Any
 
+import httpx2
+from mcp import MCPError
 import probatio as p
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.core import Context
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import llm
 from homeassistant.helpers.selector import SelectSelector, TextSelector
 
 from . import DEFAULT_PROMPT, DOMAIN, OPTIONS_SCHEMA
-from .mcp_config import MCP_SERVERS_SCHEMA
+from .mcp_config import MCP_CONNECTION_SCHEMA, MCP_SERVERS_SCHEMA
+from .mcp_tools import ToolListError, iter_remote_tools, remote_session
 from .providers import PROVIDERS
 
 PASSWORD = TextSelector({"type": "password"})
@@ -19,6 +26,11 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up a single Realtime Voice instance."""
 
     VERSION = 1
+
+    def __init__(self) -> None:
+        self._mcp_connection: dict[str, Any] = {}
+        self._mcp_tools: list[str] = []
+        self._selected_tools: list[str] = []
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if self._async_current_entries():
@@ -33,6 +45,7 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="reconfigure", menu_options=["providers", "mcp_server", "remove_mcp"],
+            description_placeholders={"chat_url": "/realtime_voice"},
         )
 
     async def async_step_providers(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -45,39 +58,44 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
         values = user_input or {}
         errors = {}
         if user_input is not None:
-            providers = {}
-            for name in values["enabled_providers"]:
+            providers = dict(existing)
+            selected = values["active_provider"]
+            for name, provider in PROVIDERS.items():
                 previous = existing.get(name, {})
                 key = values.get(f"{name}_api_key", "").strip() or previous.get("api_key")
                 if not key:
-                    errors[f"{name}_api_key"] = "missing_api_key"
+                    if name == selected:
+                        errors[f"{name}_api_key"] = "missing_api_key"
                     continue
                 providers[name] = {
                     "api_key": key,
-                    **{field: values.get(f"{name}_{field}", "").strip() or getattr(PROVIDERS[name], field)
+                    **{field: values.get(f"{name}_{field}", "").strip() or previous.get(field, getattr(provider, field))
                        for field in ("model", "voice")},
                 }
-            if not values["enabled_providers"]:
-                errors["enabled_providers"] = "no_provider"
             if not errors:
                 try:
                     options = OPTIONS_SCHEMA({
-                        **saved, "providers": providers,
+                        **saved, "providers": providers, "active_provider": selected,
                         **{key: values[key] for key in ("instructions", "device_control", "conversation_idle_seconds")},
                     })
                 except vol.Invalid:
                     errors["base"] = "invalid_settings"
                 else:
                     if step == "user":
-                        return self.async_create_entry(title="Realtime Voice", data=options)
+                        return self.async_create_entry(
+                            title="Realtime Voice", data=options,
+                            description_placeholders={"chat_url": "/realtime_voice"},
+                        )
                     return self.async_update_reload_and_abort(self._get_reconfigure_entry(), data=options)
 
         fields: dict[Any, Any] = {
-            p.Required("enabled_providers", default=values.get("enabled_providers", list(existing) or ["openai"])):
+            p.Required("active_provider", default=values.get(
+                "active_provider", saved.get("active_provider", next(iter(existing), "openai")),
+            )):
                 SelectSelector({"options": [
                     {"value": "openai", "label": "OpenAI GPT Realtime"},
                     {"value": "qwen", "label": "Qwen Audio Realtime"},
-                ], "multiple": True}),
+                ], "mode": "list"}),
         }
         for name, provider in PROVIDERS.items():
             fields[p.Optional(f"{name}_api_key")] = PASSWORD
@@ -95,15 +113,11 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id=step, data_schema=p.Schema(fields), errors=errors)
 
     async def async_step_mcp_server(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        entry = self._get_reconfigure_entry()
-        servers = dict(entry.data.get("mcp_servers", {}))
         values = user_input or {}
         errors = {}
         if user_input is not None:
-            alias = values["alias"].strip()
-            tools = [tool.strip() for tool in values["tools"].split(",") if tool.strip()]
             if values["auth_type"] == "ha_api":
-                server = {"ha_api": values["endpoint"].strip(), "tools": tools}
+                server = {"ha_api": values["endpoint"].strip()}
             else:
                 auth_type = values["auth_type"]
                 auth = {"type": auth_type}
@@ -112,18 +126,26 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
                     if value := values.get(field):
                         auth[field] = value
                 server = {"url": values["endpoint"].strip(), "transport": values["transport"],
-                          "auth": auth, "tools": tools}
+                          "auth": auth}
             try:
-                servers = MCP_SERVERS_SCHEMA({**servers, alias: server})
+                connection = MCP_CONNECTION_SCHEMA(server)
             except vol.Invalid:
                 errors["base"] = "invalid_mcp"
             else:
-                return self.async_update_reload_and_abort(entry, data_updates={"mcp_servers": servers})
+                try:
+                    async with asyncio.timeout(8):
+                        names = await self._list_mcp_tools(connection)
+                except (HomeAssistantError, httpx2.HTTPError, MCPError, ToolListError, TimeoutError, ExceptionGroup):
+                    errors["base"] = "mcp_connection_failed"
+                else:
+                    self._mcp_tools = sorted({name for name in names if 0 < len(name) <= 128})
+                    if self._mcp_tools:
+                        self._mcp_connection = connection
+                        return await self.async_step_mcp_tools()
+                    errors["base"] = "no_tools_found"
 
         return self.async_show_form(step_id="mcp_server", errors=errors, data_schema=p.Schema({
-            p.Required("alias", description={"suggested_value": values.get("alias", "")}): str,
             p.Required("endpoint", description={"suggested_value": values.get("endpoint", "")}): str,
-            p.Required("tools", description={"suggested_value": values.get("tools", "")}): str,
             p.Required("transport", default=values.get("transport", "streamable_http")):
                 SelectSelector({"options": ["streamable_http", "sse"]}),
             p.Required("auth_type", default=values.get("auth_type", "none")):
@@ -133,6 +155,48 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
             p.Optional("key"): PASSWORD,
             p.Optional("username"): str,
             p.Optional("password"): PASSWORD,
+        }))
+
+    async def _list_mcp_tools(self, connection: dict[str, Any]) -> list[str]:
+        if "ha_api" in connection:
+            api = await llm.async_get_api(self.hass, connection["ha_api"], llm.LLMContext(
+                platform=DOMAIN, context=Context(user_id=self.context.get("user_id")),
+                language=self.hass.config.language, assistant="conversation", device_id=None,
+            ))
+            return [tool.name for tool in api.tools]
+        async with remote_session(connection) as session:
+            return [tool.name async for tool in iter_remote_tools(session)]
+
+    async def async_step_mcp_tools(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors = {}
+        selected = user_input["tools"] if user_input is not None else []
+        if user_input is not None:
+            if 1 <= len(selected) <= 64 and len(set(selected)) == len(selected) and set(selected) <= set(self._mcp_tools):
+                self._selected_tools = selected
+                return await self.async_step_mcp_name()
+            errors["tools"] = "invalid_tool_selection"
+        return self.async_show_form(step_id="mcp_tools", errors=errors, data_schema=p.Schema({
+            p.Required("tools", default=selected): SelectSelector({
+                "options": self._mcp_tools, "multiple": True, "mode": "list",
+            }),
+        }))
+
+    async def async_step_mcp_name(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors = {}
+        if user_input is not None:
+            entry = self._get_reconfigure_entry()
+            servers = dict(entry.data.get("mcp_servers", {}))
+            name = user_input["name"].strip()
+            try:
+                servers = MCP_SERVERS_SCHEMA({**servers, name: {
+                    **self._mcp_connection, "tools": self._selected_tools,
+                }})
+            except vol.Invalid:
+                errors["name"] = "invalid_mcp_name"
+            else:
+                return self.async_update_reload_and_abort(entry, data_updates={"mcp_servers": servers})
+        return self.async_show_form(step_id="mcp_name", errors=errors, data_schema=p.Schema({
+            p.Required("name"): str,
         }))
 
     async def async_step_remove_mcp(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

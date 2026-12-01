@@ -14,6 +14,14 @@ mcp_tools = importlib.import_module(f"{package.__name__}.mcp_tools")
 
 
 class McpConfigTests(unittest.TestCase):
+    def test_connection_can_be_validated_before_tool_filter_and_name(self):
+        connection = mcp_config.MCP_CONNECTION_SCHEMA({"url": "https://example.invalid/mcp"})
+        self.assertEqual(connection["auth"], {"type": "none"})
+        with self.assertRaises(vol.Invalid):
+            mcp_config.MCP_SERVERS_SCHEMA({"My Calendar": connection})
+        saved = mcp_config.MCP_SERVERS_SCHEMA({"My Calendar": {**connection, "tools": ["lookup"]}})
+        self.assertEqual(saved["My Calendar"]["tools"], ["lookup"])
+
     def test_static_auth_config_builds_expected_headers(self):
         cases = (
             ({"type": "none"}, {}),
