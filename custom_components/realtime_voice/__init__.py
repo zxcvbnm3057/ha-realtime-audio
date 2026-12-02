@@ -144,11 +144,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         name=entry.title, model=options.get("model_name", options["model"]),
         model_id=options["model"], entry_type=dr.DeviceEntryType.SERVICE,
     )
-    servers = {subentry.subentry_id: dict(subentry.data)
-               for subentry in entry.get_subentries_of_type("mcp")}
+    mcp_entries = entry.get_subentries_of_type("mcp")
+    servers = {item.subentry_id: dict(item.data) for item in mcp_entries}
     settings = VoiceSettings(
         {name: provider}, options["instructions"],
         servers, options["conversation_idle_seconds"], title=entry.title,
+        mcp_titles={item.subentry_id: item.title for item in mcp_entries},
     )
     entry.runtime_data = settings, parent.id, None
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

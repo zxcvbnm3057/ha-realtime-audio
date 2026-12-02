@@ -76,6 +76,7 @@ class VoiceSettings:
     mcp_servers: dict[str, Json]
     reply_idle_seconds: int
     title: str
+    mcp_titles: dict[str, str] = field(default_factory=dict)
     enabled: bool = True
     enabled_mcp: set[str] = field(default_factory=set)
 
@@ -169,9 +170,9 @@ class VoiceSocketView(HomeAssistantView):
         self, ws: web.WebSocketResponse, model_id: str, settings: VoiceSettings,
         provider: RealtimeProvider, start: Json,
     ) -> None:
-        instructions, tools, call_tool = await prepare_tools(
+        instructions, tools, call_tool, reports = await prepare_tools(
             self.hass, Context(), self.hass.config.language, None,
-            settings.instructions, False,
+            settings.instructions,
             {name: config for name, config in settings.mcp_servers.items() if name in settings.enabled_mcp},
             lambda name: self.models.get(model_id) is settings and settings.enabled and name in settings.enabled_mcp,
         )
@@ -179,6 +180,10 @@ class VoiceSocketView(HomeAssistantView):
             return
         tools.append(END_TOOL)
         names = [tool["name"] for tool in tools]
+        mcp_status = [
+            {"name": settings.mcp_titles.get(key, key), **reports.get(key, {"status": "disabled"})}
+            for key in settings.mcp_servers
+        ]
         instructions += (
             "\nThe only callable functions for this session are: " + ", ".join(names) + ". "
             "If asked what tools are available, list these exact names. Use structured function calls. "
@@ -189,7 +194,8 @@ class VoiceSocketView(HomeAssistantView):
         async with connect(self.hass, provider, instructions, tools, start["mode"]) as session:
             if ws.closed or self.models.get(model_id) is not settings or not settings.enabled:
                 return
-            await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le", "tools": names})
+            await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le",
+                                "tools": names, "mcp_status": mcp_status})
             bridge = VoiceBridge(session, start["input_rate"], start["mode"])
             await bridge.run(
                 _client_messages(ws), ws.send_json, ws.send_bytes, call_tool,

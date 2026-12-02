@@ -18,7 +18,7 @@
 
 如果网页提示麦克风需要安全连接，请使用浏览器信任的 HTTPS 地址。以普通 `http://` 访问 HA 局域网 IP 时，浏览器通常不会提供 `getUserMedia`。如果内嵌页面无法访问麦克风，可在系统浏览器直接打开 `/realtime_voice` 并检查站点权限。
 
-语音模型显示为服务设备，由 **Allow voice chat** 开关控制入口。开启时，任何可访问此入口的客户端均可使用配置的模型额度，同一时刻限一个连接。
+语音模型显示为服务设备，由 **Allow voice chat** 开关控制入口。开启时，任何可访问此入口的客户端均可使用配置的模型额度，并调用 HA 内置的 Assist **Device control** 工具，包括查询和控制已向 Assist 暴露的设备。同一时刻限一个连接。
 
 网页在连接前选择语音模型。独立客户端可从 `GET /api/realtime_voice/status` 获取 `models` 列表，再直连 `/api/realtime_voice/ws`。首帧格式如下。
 
@@ -32,7 +32,7 @@
 
 `conversation_idle_seconds` 默认 60 秒，从连接就绪开始计时，每段非空模型回复音频刷新时限。到期时服务端发送 `model_reply_timeout` 并结束 WebSocket 会话。
 
-语音页显示已发送给模型的工具名，以及结构化调用的执行状态。只有协议层的函数调用事件可以触发工具。字幕中的 `<invoke>` 或 `<function>` 只是模型输出。MCP 工具须先在对应服务上启用调用开关，修改设置后重新连接。
+语音模型默认加载与文本模型选择 **Device control** 时相同的 HA Assist 内置工具集。外部 MCP 是可选扩展，可通过相应子设备的 **Allow unauthenticated voice calls** 开关启用，开启后需重新连接语音页。页面显示发送给模型的工具名、MCP 加载状态和结构化调用的执行状态。只有协议层的函数调用事件可以触发工具，字幕中的 `<invoke>` 或 `<function>` 只是模型输出。
 
 说「结束对话」可触发内置 `end_conversation` 工具。服务端发送 `session_ending` 后停止接收录音；收到模型告别轮次的音频和 `session_ended` 后，客户端播完缓存音频并发送 `{"type":"playback_finished"}`，服务端随即关闭连接。
 

@@ -128,13 +128,13 @@ def _warn_missing(alias: str, missing: set[str]) -> None:
 
 async def discover(
     hass: HomeAssistant, llm_context: llm.LLMContext, servers: dict[str, Json],
-) -> list[ExternalTool]:
+) -> tuple[list[ExternalTool], dict[str, Json]]:
     # Use HA's serializer for schemas from its registered MCP API instances.
     import probatio
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers import llm
 
-    async def load(alias: str, config: Json) -> list[ExternalTool]:
+    async def load(alias: str, config: Json) -> list[ExternalTool] | str:
         try:
             async with asyncio.timeout(8):
                 if "ha_api" not in config:
@@ -166,8 +166,28 @@ async def discover(
 
                 return [build(name) for name in sorted(tools)]
         except (HomeAssistantError, httpx2.HTTPError, MCPError, ToolListError, TimeoutError, ExceptionGroup) as exc:
-            _LOGGER.warning("MCP server %s discovery failed: %s", alias, type(exc).__name__)
-            return []
+            reason = _discovery_failure(exc)
+            _LOGGER.warning("MCP server %s discovery failed: %s", alias, reason)
+            return reason
 
-    results = await asyncio.gather(*(load(alias, servers[alias]) for alias in sorted(servers)))
-    return [tool for server in results for tool in server]
+    aliases = sorted(servers)
+    results = await asyncio.gather(*(load(alias, servers[alias]) for alias in aliases))
+    tools = []
+    reports = {}
+    for alias, result in zip(aliases, results, strict=True):
+        if isinstance(result, str):
+            reports[alias] = {"status": "failed", "reason": result}
+        else:
+            tools.extend(result)
+            expected = len(servers[alias]["tools"])
+            status = "ready" if len(result) == expected else "missing_tools"
+            reports[alias] = {"status": status, "loaded": len(result), "expected": expected}
+    return tools, reports
+
+
+def _discovery_failure(exc: Exception) -> str:
+    if isinstance(exc, ExceptionGroup):
+        return ", ".join(dict.fromkeys(_discovery_failure(child) for child in exc.exceptions))
+    if isinstance(exc, httpx2.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    return type(exc).__name__

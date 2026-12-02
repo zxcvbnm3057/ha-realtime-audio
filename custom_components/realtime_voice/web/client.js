@@ -70,6 +70,26 @@ async function voiceStatus() {
   return response.json();
 }
 
+function showMcpStatus(servers) {
+  const lines = servers.map(server => {
+    const line = document.createElement('li');
+    const labels = {
+      disabled: '调用开关未开启',
+      failed: `工具发现失败（${server.reason}）`,
+      missing_tools: `只找到 ${server.loaded}/${server.expected} 个已勾选的工具`,
+      ready: `已加载 ${server.loaded} 个工具`,
+    };
+    line.textContent = `${server.name}：${labels[server.status]}`;
+    return line;
+  });
+  if (!lines.length) {
+    const line = document.createElement('li');
+    line.textContent = '当前语音模型未配置 MCP 服务';
+    lines.push(line);
+  }
+  get('mcp-status').replaceChildren(...lines);
+}
+
 async function loadModels() {
   refreshModels.disabled = connect.disabled = true;
   const selected = provider.value;
@@ -150,6 +170,8 @@ connect.onclick = async () => {
   current = state;
   mode.disabled = provider.disabled = refreshModels.disabled = connect.disabled = true;
   get('transcript').textContent = '';
+  get('tools').textContent = '';
+  get('mcp-status').replaceChildren();
   status.textContent = '正在连接';
   try {
     if (!window.isSecureContext) {
@@ -204,6 +226,7 @@ connect.onclick = async () => {
       if (event.type === 'ready') {
         state.outputRate = event.output_rate;
         get('tools').textContent = (event.tools || []).join(', ');
+        if (event.mcp_status) showMcpStatus(event.mcp_status);
         if (state.mode === 'manual') {
           updateManualButton(state);
           status.textContent = '已连接';
