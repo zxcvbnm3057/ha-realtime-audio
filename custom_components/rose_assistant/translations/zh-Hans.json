@@ -52,10 +52,15 @@
       "invalid_settings": "请检查模型配置，并将回复超时设置为 5 至 600 秒。"
     },
     "create_entry": {
-      "default": "从侧边栏[打开 Realtime Voice 语音聊天]({chat_url})。语音页无需访问令牌。",
+      "default": "从侧边栏[打开 Rose Assistant 语音聊天]({chat_url})。语音页无需访问令牌。",
       "text": "请在语音助手设置中选择这个新的对话代理。"
     },
-    "abort": {"already_configured": "Realtime Voice 已配置。"}
+    "abort": {"already_configured": "Rose Assistant 已配置。"}
+  },
+  "entity": {
+    "text": {
+      "instructions": {"name": "提示词"}
+    }
   },
   "config_subentries": {
     "mcp": {

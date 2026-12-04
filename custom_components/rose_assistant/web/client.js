@@ -64,8 +64,8 @@ function captions(state, event) {
 }
 
 async function voiceStatus() {
-  const response = await fetch('/api/realtime_voice/status');
-  if (response.status === 503) throw new Error('请先启用 Realtime Voice 的语音聊天开关');
+  const response = await fetch('/api/rose_assistant/status');
+  if (response.status === 503) throw new Error('请先启用 Rose Assistant 的语音聊天开关');
   if (!response.ok) throw new Error(`HA HTTP ${response.status}`);
   return response.json();
 }
@@ -188,7 +188,7 @@ connect.onclick = async () => {
     if (state.stream.getAudioTracks()[0]?.getSettings().echoCancellation !== true) {
       throw new Error('浏览器未启用麦克风回声消除');
     }
-    await state.context.audioWorklet.addModule('/realtime_voice/capture.js');
+    await state.context.audioWorklet.addModule('/rose_assistant/capture.js');
     state.capture = new AudioWorkletNode(state.context, 'realtime-capture', { numberOfOutputs: 0 });
     state.context.createMediaStreamSource(state.stream).connect(state.capture);
     const { url, models } = await voiceStatus();
@@ -274,7 +274,7 @@ connect.onclick = async () => {
     const message = error.constraint === 'echoCancellation'
       ? '当前浏览器或麦克风无法启用回声消除'
       : error.name === 'NotAllowedError'
-        ? '无法访问麦克风，请检查浏览器的站点权限；使用侧边栏时也可直接打开 /realtime_voice'
+        ? '无法访问麦克风，请检查浏览器的站点权限；使用侧边栏时也可直接打开 /rose_assistant'
         : error.message;
     disconnect(state, message);
   }

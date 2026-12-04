@@ -33,7 +33,7 @@ class ResponsesHistory:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     _, _, settings = entry.runtime_data
     if settings:
-        title = entry.title if entry.data.get("kind") == "text" else "Realtime Voice Text"
+        title = entry.title if entry.data.get("kind") == "text" else "Rose Assistant Text"
         async_add_entities([TextAgent(entry.entry_id, title, settings, entry.data.get("instructions"))])
 
 

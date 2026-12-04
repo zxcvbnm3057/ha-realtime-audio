@@ -1,26 +1,32 @@
-# Home Assistant Realtime Voice
+# Rose Assistant
 
-这是面向 Home Assistant Core **2026.11.3** 的自定义集成，通过内置语音网页和独立 WebSocket 接入 `gpt-realtime` 或 `qwen-audio-3.0-realtime-plus`。
+这是面向 Home Assistant Core **2026.11.3** 的自定义集成，通过内置语音网页和独立 WebSocket 接入 `gpt-realtime` 或 `qwen-audio-3.0-realtime-plus`，也可作为文字对话代理使用。
 
 ## 配置
 
-1. 将 `custom_components/realtime_voice` 放入 HA 配置目录并重启 HA。
-2. 打开 **设置 → 设备与服务 → 添加集成**，搜索 **Realtime Voice**。
+1. 将 `custom_components/rose_assistant` 放入 HA 配置目录并重启 HA。
+2. 打开 **设置 → 设备与服务 → 添加集成**，搜索 **Rose Assistant**。
 3. 选择通讯类型。文字模型直接填写完整 HTTPS 地址、密钥和模型 ID；语音模型仍需选择厂商，WebSocket 地址留空时使用厂商默认值。模型显示名和服务别名均可选。
 
 后续可在各模型服务的菜单中选择 **重新配置**。通讯类型、接口地址和语音厂商（如适用）不变时，API Key 留空可保留原值。重新加载只会断开该模型的语音连接。旧版配置升级时会拆分为独立模型服务，原有 MCP 配置保留在原先启用的语音模型下。
 
-已有的 `realtime_voice` YAML 配置会在没有集成条目时导入。看到新条目后可以删除旧 YAML 配置。
+已有的 `rose_assistant` YAML 配置会在没有集成条目时导入。看到新条目后可以删除旧 YAML 配置。
+
+## 升级到 0.2.0
+
+集成已更名为 **Rose Assistant**，domain 由 `realtime_voice` 改为 `rose_assistant`。旧配置条目无法自动迁移，请在「设备与服务」中删除原 **Realtime Voice** 条目并重新添加，MCP 服务器需要重新创建。YAML 键名、页面地址和接口路径也随之变化：`/realtime_voice` → `/rose_assistant`，`/api/realtime_voice/status|ws` → `/api/rose_assistant/status|ws`。
 
 ## 使用
 
-集成加载后，从 HA 侧边栏打开 **Realtime Voice**，也可以直接访问 HA HTTPS 地址下的 `/realtime_voice`。页面仅支持语音对话，字幕用于显示转写和回复。点击「连接」即可开始。浏览器需授予麦克风权限并启用回声消除。
+集成加载后，从 HA 侧边栏打开 **Rose Assistant**，也可以直接访问 HA HTTPS 地址下的 `/rose_assistant`。页面仅支持语音对话，字幕用于显示转写和回复。点击「连接」即可开始。浏览器需授予麦克风权限并启用回声消除。
 
-如果网页提示麦克风需要安全连接，请使用浏览器信任的 HTTPS 地址。以普通 `http://` 访问 HA 局域网 IP 时，浏览器通常不会提供 `getUserMedia`。如果内嵌页面无法访问麦克风，可在系统浏览器直接打开 `/realtime_voice` 并检查站点权限。
+如果网页提示麦克风需要安全连接，请使用浏览器信任的 HTTPS 地址。以普通 `http://` 访问 HA 局域网 IP 时，浏览器通常不会提供 `getUserMedia`。如果内嵌页面无法访问麦克风，可在系统浏览器直接打开 `/rose_assistant` 并检查站点权限。
 
 语音模型显示为服务设备，由 **Allow voice chat** 开关控制入口。开启时，任何可访问此入口的客户端均可使用配置的模型额度，并调用 HA 内置的 Assist **Device control** 工具，包括查询和控制已向 Assist 暴露的设备。同一时刻限一个连接。
 
-网页在连接前选择语音模型。独立客户端可从 `GET /api/realtime_voice/status` 获取 `models` 列表，再直连 `/api/realtime_voice/ws`。首帧格式如下。
+语音模型的提示词可在该设备页面的 **提示词** 文本实体（配置分类）中直接修改，保存后重新加载该模型并结束其当前语音连接，新连接立即使用新提示词。受 HA 文本实体 255 字符上限限制，超过部分会以省略号显示，完整内容见实体属性；更长的提示词仍可在模型服务的 **重新配置** 中编辑。
+
+网页在连接前选择语音模型。独立客户端可从 `GET /api/rose_assistant/status` 获取 `models` 列表，再直连 `/api/rose_assistant/ws`。第三方集成的接入细节见 [语音流 API](docs/voice-stream-api.md)，包括帧格式、事件字段、时序和错误码。首帧示例如下。
 
 ```json
 {"type":"start","model_id":"<models 中的 id>","input_rate":16000,"format":"pcm_s16le","mode":"manual"}

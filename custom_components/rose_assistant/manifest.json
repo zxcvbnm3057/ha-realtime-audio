@@ -1,7 +1,7 @@
 {
-  "domain": "realtime_voice",
-  "name": "Realtime Voice",
-  "version": "0.1.0",
+  "domain": "rose_assistant",
+  "name": "Rose Assistant",
+  "version": "0.2.0",
   "config_flow": true,
   "integration_type": "service",
   "iot_class": "cloud_push",

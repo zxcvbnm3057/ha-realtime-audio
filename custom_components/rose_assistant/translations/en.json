@@ -52,10 +52,15 @@
       "invalid_settings": "Check the provider settings and enter a reply timeout between 5 and 600 seconds."
     },
     "create_entry": {
-      "default": "[Open Realtime Voice chat]({chat_url}) from the sidebar. The voice page does not require an access token.",
+      "default": "[Open Rose Assistant chat]({chat_url}) from the sidebar. The voice page does not require an access token.",
       "text": "Select the new conversation agent in your Assist assistant settings."
     },
-    "abort": {"already_configured": "Realtime Voice is already configured."}
+    "abort": {"already_configured": "Rose Assistant is already configured."}
+  },
+  "entity": {
+    "text": {
+      "instructions": {"name": "Instructions"}
+    }
   },
   "config_subentries": {
     "mcp": {

@@ -1,7 +1,7 @@
 {
-  "name": "Realtime Voice",
+  "name": "Rose Assistant",
   "content_in_root": false,
   "render_readme": true,
   "homeassistant": "2026.11.3",
-  "filename": "custom_components/realtime_voice/manifest.json"
+  "filename": "custom_components/rose_assistant/manifest.json"
 }

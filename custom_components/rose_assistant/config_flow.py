@@ -25,7 +25,7 @@ from .text_protocols import TEXT_PROTOCOLS
 PASSWORD = TextSelector({"type": "password"})
 
 
-class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
+class RoseAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up one model service per entry."""
 
     VERSION = 4
@@ -57,7 +57,7 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
             title=model_title(primary), data=primary,
             subentries=[{"title": name, "data": config, "subentry_type": "mcp", "unique_id": None}
                         for name, config in options["mcp_servers"].items()],
-            description_placeholders={"chat_url": "/realtime-voice-chat"},
+            description_placeholders={"chat_url": "/rose-assistant-chat"},
         )
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -142,7 +142,7 @@ class RealtimeVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
                         return self.async_update_and_abort(entry, title=title, data=data)
                     return self.async_create_entry(
                         title=title, data=data, description=None if voice else "text",
-                        description_placeholders={"chat_url": "/realtime-voice-chat"} if voice else None,
+                        description_placeholders={"chat_url": "/rose-assistant-chat"} if voice else None,
                     )
         default_model = PROVIDERS[self._provider].model if voice else ""
         endpoint_marker = p.Optional if voice else p.Required

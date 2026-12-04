@@ -26,7 +26,7 @@ async def prepare_tools(
     mcp_allowed: Callable[[str], bool],
 ) -> tuple[str, list[Json], Callable[[ToolCall], Awaitable[Json]], dict[str, Json]]:
     llm_context = llm.LLMContext(
-        platform="realtime_voice", context=context, language=language,
+        platform="rose_assistant", context=context, language=language,
         assistant="conversation", device_id=device_id,
     )
     api = await llm.async_get_api(hass, llm.LLM_API_ASSIST, llm_context)
@@ -69,7 +69,7 @@ async def prepare_tools(
         except ClientError:
             return {"error": "invalid_arguments"}
         except (HomeAssistantError, vol.Invalid, TimeoutError) as exc:
-            _LOGGER.warning("Realtime voice Assist tool %s: %s", call.name, type(exc).__name__)
+            _LOGGER.warning("Rose Assistant Assist tool %s: %s", call.name, type(exc).__name__)
             return {"error": "tool_failed"}
         return {"result": json.loads(json_dumps(result.data)), "error": result.error}
 

@@ -18,14 +18,14 @@ from .providers import PROVIDERS, Settings
 from .text_protocols import TEXT_BASES, TEXT_PROTOCOLS, migrate_text_settings
 from .websocket import VoiceSettings, VoiceSocketView, VoiceStatusView, VoiceWebView
 
-DOMAIN = "realtime_voice"
-PANEL_PATH = "realtime-voice-chat"
+DOMAIN = "rose_assistant"
+PANEL_PATH = "rose-assistant-chat"
 DEFAULT_PROMPT = (
     "You are Home Assistant's voice assistant. Reply briefly in the user's language. "
     "Use Home Assistant tools to check or change devices. Never claim an action succeeded "
     "unless its tool result confirms success."
 )
-PLATFORMS = ["conversation", "binary_sensor", "switch"]
+PLATFORMS = ["conversation", "binary_sensor", "switch", "text"]
 def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
     if data["kind"] == "voice":
         if data.get("provider") not in PROVIDERS or "protocol" in data:
@@ -100,7 +100,7 @@ def _validate_legacy_yaml(value: Any) -> dict[str, Any]:
     try:
         return OPTIONS_SCHEMA(value)
     except vol.Invalid as exc:
-        raise probatio.Invalid("Invalid Realtime Voice YAML configuration", path=exc.path) from exc
+        raise probatio.Invalid("Invalid Rose Assistant YAML configuration", path=exc.path) from exc
 
 
 CONFIG_SCHEMA = probatio.Schema({
@@ -135,9 +135,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ))
     if not frontend.async_panel_exists(hass, PANEL_PATH):
         await panel_custom.async_register_panel(
-            hass, PANEL_PATH, "realtime-voice-chat-panel",
-            sidebar_title="Realtime Voice", sidebar_icon="mdi:message-processing-outline",
-            module_url="/realtime_voice/panel.js",
+            hass, PANEL_PATH, "rose-assistant-chat-panel",
+            sidebar_title="Rose Assistant", sidebar_icon="mdi:message-processing-outline",
+            module_url="/rose_assistant/panel.js",
         )
     parent = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"{entry.entry_id}_voice")},

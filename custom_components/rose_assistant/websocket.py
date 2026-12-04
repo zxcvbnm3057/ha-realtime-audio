@@ -19,7 +19,7 @@ from .connection import connect
 from .providers import Json, ProviderError, QwenRealtime, RealtimeProvider
 from .tools import prepare_tools
 
-WS_URL = "/api/realtime_voice/ws"
+WS_URL = "/api/rose_assistant/ws"
 _LOGGER = logging.getLogger(__name__)
 _START = vol.Schema({
     vol.Required("type"): "start",
@@ -32,8 +32,8 @@ _START = vol.Schema({
 
 
 class VoiceStatusView(HomeAssistantView):
-    url = "/api/realtime_voice/status"
-    name = "api:realtime_voice:status"
+    url = "/api/rose_assistant/status"
+    name = "api:rose_assistant:status"
     requires_auth = False
 
     def __init__(self, socket: "VoiceSocketView") -> None:
@@ -51,9 +51,9 @@ class VoiceStatusView(HomeAssistantView):
 
 
 class VoiceWebView(HomeAssistantView):
-    url = "/realtime_voice"
-    extra_urls = ["/realtime_voice/client.js", "/realtime_voice/capture.js", "/realtime_voice/panel.js"]
-    name = "realtime_voice:web"
+    url = "/rose_assistant"
+    extra_urls = ["/rose_assistant/client.js", "/rose_assistant/capture.js", "/rose_assistant/panel.js"]
+    name = "rose_assistant:web"
     requires_auth = False
 
     def __init__(self, directory: Path) -> None:
@@ -83,7 +83,7 @@ class VoiceSettings:
 
 class VoiceSocketView(HomeAssistantView):
     url = WS_URL
-    name = "api:realtime_voice:ws"
+    name = "api:rose_assistant:ws"
     requires_auth = False
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -107,7 +107,7 @@ class VoiceSocketView(HomeAssistantView):
         if not any(settings.enabled for settings in self.models.values()):
             raise web.HTTPServiceUnavailable()
         if self.sockets:
-            raise web.HTTPConflict(text="Realtime voice session already active")
+            raise web.HTTPConflict(text="Rose Assistant session already active")
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_FRAME_BYTES, compress=False)
         self.sockets[ws] = None
         provider_name = "unselected"
@@ -146,16 +146,16 @@ class VoiceSocketView(HomeAssistantView):
             code = str(exc)
         except ProviderError as exc:
             code = str(exc)
-            _LOGGER.warning("Realtime voice provider %s: %s", provider_name, code)
+            _LOGGER.warning("Rose Assistant provider %s: %s", provider_name, code)
         except HTTPClientError as exc:
             code = "provider_connection_failed"
-            _LOGGER.warning("Realtime voice provider %s connection: %s", provider_name, type(exc).__name__)
+            _LOGGER.warning("Rose Assistant provider %s connection: %s", provider_name, type(exc).__name__)
         except TimeoutError:
             code = "session_timeout"
         except ConnectionError:
             return ws
         except HomeAssistantError as exc:
-            _LOGGER.warning("Realtime voice Home Assistant API failure: %s", type(exc).__name__)
+            _LOGGER.warning("Rose Assistant Home Assistant API failure: %s", type(exc).__name__)
         finally:
             self.sockets.pop(ws, None)
         if ws.prepared and not ws.closed:

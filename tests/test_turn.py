@@ -6,8 +6,8 @@ from types import ModuleType
 import unittest
 from unittest.mock import patch
 
-package = ModuleType("realtime_voice_test")
-package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components" / "realtime_voice")]
+package = ModuleType("rose_assistant_test")
+package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components" / "rose_assistant")]
 sys.modules[package.__name__] = package
 providers = importlib.import_module(f"{package.__name__}.providers")
 bridge = importlib.import_module(f"{package.__name__}.bridge")
