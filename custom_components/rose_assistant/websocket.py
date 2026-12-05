@@ -72,16 +72,13 @@ class VoiceWebView(HomeAssistantView):
 class VoiceInstructionsView(HomeAssistantView):
     url = "/api/rose_assistant/models/{model_id}/instructions"
     name = "api:rose_assistant:instructions"
-    requires_auth = True
+    requires_auth = False
     max_body_size = 256 * 1024
 
     def __init__(self, socket: "VoiceSocketView") -> None:
         self.socket = socket
 
     def _model(self, request: web.Request, model_id: str) -> "VoiceSettings":
-        user = request.get("hass_user")
-        if user is None or not user.is_admin:
-            raise web.HTTPForbidden()
         if (settings := self.socket.models.get(model_id)) is None:
             raise web.HTTPNotFound()
         return settings
