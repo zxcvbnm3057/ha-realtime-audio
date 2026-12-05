@@ -108,11 +108,7 @@ class RoseAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         values = user_input if user_input is not None else previous
         errors = {}
         if user_input is not None:
-            address = values.get("endpoint", "").strip()
-            key = values.get("api_key", "").strip()
-            same_address = address == previous.get("endpoint", "")
-            if not key and same_address:
-                key = previous.get("api_key", "")
+            key = values.get("api_key", "").strip() or saved.get("api_key", "")
             if not key:
                 errors["api_key"] = "missing_api_key"
             if not values["model_id"].strip():

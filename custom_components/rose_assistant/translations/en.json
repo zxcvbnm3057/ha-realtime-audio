@@ -15,7 +15,7 @@
       },
       "model_details": {
         "title": "Configure the voice model",
-        "description": "Leave the WebSocket URL blank to use the provider default. Leave the API key blank to keep it when the provider and URL stay unchanged.",
+        "description": "Leave the WebSocket URL blank to use the provider default. When reconfiguring, leave the API key blank to keep the saved key. Use only a trusted endpoint with that key.",
         "data": {
           "model_id": "Model ID sent to the API",
           "model_name": "Model display name (optional)",
@@ -29,7 +29,7 @@
       },
       "text_model_details": {
         "title": "Configure the text model",
-        "description": "Enter the full request URL. Leave the secret blank to keep it when the protocol and URL stay unchanged.",
+        "description": "Enter the full request URL. When reconfiguring, leave the secret blank to keep the saved secret. Use only a trusted endpoint with that secret.",
         "data": {
           "model_id": "Model ID sent to the API",
           "model_name": "Model display name (optional)",

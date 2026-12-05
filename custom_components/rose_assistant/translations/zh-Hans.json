@@ -15,7 +15,7 @@
       },
       "model_details": {
         "title": "配置语音模型",
-        "description": "WebSocket 地址留空时使用厂商默认值。厂商和地址不变时，API Key 留空可保留原值。",
+        "description": "WebSocket 地址留空时使用厂商默认值。重新配置时，API Key 留空会保留原值。请确认新接口可信，再沿用原密钥。",
         "data": {
           "model_id": "模型 ID（发送给 API）",
           "model_name": "模型显示名（可选）",
@@ -29,7 +29,7 @@
       },
       "text_model_details": {
         "title": "配置文字模型",
-        "description": "填写完整请求地址。协议和地址不变时，密钥留空可保留原值。",
+        "description": "填写完整请求地址。重新配置时，密钥留空会保留原值。请确认新接口可信，再沿用原密钥。",
         "data": {
           "model_id": "模型 ID（发送给 API）",
           "model_name": "模型显示名（可选）",
