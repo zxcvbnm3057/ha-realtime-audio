@@ -57,11 +57,6 @@
     },
     "abort": {"already_configured": "Rose Assistant 已配置。"}
   },
-  "entity": {
-    "text": {
-      "instructions": {"name": "提示词"}
-    }
-  },
   "config_subentries": {
     "mcp": {
       "entry_type": "MCP 服务器",

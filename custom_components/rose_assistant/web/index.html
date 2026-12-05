@@ -15,6 +15,15 @@
   <button id="speak" disabled>开始说话</button>
   <button id="stop" disabled>断开</button>
   <p id="status" role="status"></p>
+  <details id="prompt-editor" hidden>
+    <summary>调试助手提示词</summary>
+    <p>保存会更新所选模型的配置。若正在通话，保存后请重新连接。</p>
+    <label for="prompt">助手指令</label><br>
+    <textarea id="prompt" rows="8" cols="60" style="max-width:100%;box-sizing:border-box" disabled></textarea><br>
+    <button id="load-prompt">读取当前提示词</button>
+    <button id="save-prompt" disabled>保存到模型配置</button>
+    <p id="prompt-status" role="status"></p>
+  </details>
   <p>已发送给模型的工具 <output id="tools"></output></p>
   <ul id="mcp-status" aria-label="MCP 工具加载状态"></ul>
   <pre id="transcript"></pre>

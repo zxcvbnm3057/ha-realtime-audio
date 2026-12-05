@@ -69,6 +69,44 @@ class VoiceWebView(HomeAssistantView):
         })
 
 
+class VoiceInstructionsView(HomeAssistantView):
+    url = "/api/rose_assistant/models/{model_id}/instructions"
+    name = "api:rose_assistant:instructions"
+    requires_auth = True
+    max_body_size = 256 * 1024
+
+    def __init__(self, socket: "VoiceSocketView") -> None:
+        self.socket = socket
+
+    def _model(self, request: web.Request, model_id: str) -> "VoiceSettings":
+        user = request.get("hass_user")
+        if user is None or not user.is_admin:
+            raise web.HTTPForbidden()
+        if (settings := self.socket.models.get(model_id)) is None:
+            raise web.HTTPNotFound()
+        return settings
+
+    async def get(self, request: web.Request, model_id: str) -> web.Response:
+        settings = self._model(request, model_id)
+        return web.json_response({"instructions": settings.instructions}, headers={"Cache-Control": "no-store"})
+
+    async def put(self, request: web.Request, model_id: str) -> web.Response:
+        self._model(request, model_id)
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        try:
+            data = json_object(await request.text())
+        except (ClientError, UnicodeError) as exc:
+            raise web.HTTPBadRequest() from exc
+        if data.keys() != {"instructions"} or not isinstance(data["instructions"], str):
+            raise web.HTTPBadRequest()
+        entries = self.socket.hass.config_entries
+        if (entry := entries.async_get_entry(model_id)) is None:
+            raise web.HTTPNotFound()
+        entries.async_update_entry(entry, data={**entry.data, "instructions": data["instructions"]})
+        return web.json_response({"saved": True})
+
+
 @dataclass
 class VoiceSettings:
     providers: dict[str, RealtimeProvider]

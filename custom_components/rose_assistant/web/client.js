@@ -6,7 +6,50 @@ const stop = get('stop');
 const provider = get('provider');
 const refreshModels = get('refresh-models');
 const mode = get('mode');
+const promptEditor = get('prompt-editor');
+const prompt = get('prompt');
+const loadPrompt = get('load-prompt');
+const savePrompt = get('save-prompt');
+const promptStatus = get('prompt-status');
 let current;
+let models = [];
+
+async function loadInstructions() {
+  if (!provider.value) return;
+  prompt.disabled = loadPrompt.disabled = true;
+  promptStatus.textContent = '正在读取';
+  try {
+    const response = await fetch(`/api/rose_assistant/models/${encodeURIComponent(provider.value)}/instructions`);
+    if (!response.ok) throw new Error(`HA HTTP ${response.status}`);
+    prompt.value = (await response.json()).instructions;
+    promptEditor.hidden = false;
+    savePrompt.disabled = false;
+    promptStatus.textContent = '';
+  } catch (error) {
+    promptEditor.hidden = true;
+    promptStatus.textContent = error.message;
+  } finally {
+    prompt.disabled = loadPrompt.disabled = false;
+  }
+}
+
+async function saveInstructions() {
+  if (!provider.value) return;
+  savePrompt.disabled = true;
+  promptStatus.textContent = '正在保存';
+  try {
+    const response = await fetch(`/api/rose_assistant/models/${encodeURIComponent(provider.value)}/instructions`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({instructions: prompt.value}),
+    });
+    if (!response.ok) throw new Error(`HA HTTP ${response.status}`);
+    promptStatus.textContent = '已保存，请重新连接以使用新提示词';
+  } catch (error) {
+    promptStatus.textContent = error.message;
+  } finally {
+    savePrompt.disabled = false;
+  }
+}
 
 function updateManualButton(state) {
   if (current !== state || state.mode !== 'manual') return;
@@ -94,10 +137,11 @@ async function loadModels() {
   refreshModels.disabled = connect.disabled = true;
   const selected = provider.value;
   try {
-    const { models } = await voiceStatus();
+    ({ models } = await voiceStatus());
     provider.replaceChildren(...models.map(model => new Option(model.title, model.id)));
     if (models.some(model => model.id === selected)) provider.value = selected;
     status.textContent = '';
+    await loadInstructions();
   } catch (error) {
     provider.replaceChildren();
     status.textContent = error.message;
@@ -299,4 +343,6 @@ speak.onclick = () => {
 
 stop.onclick = () => disconnect(current, '已断开');
 refreshModels.onclick = loadModels;
+loadPrompt.onclick = loadInstructions;
+savePrompt.onclick = saveInstructions;
 loadModels();

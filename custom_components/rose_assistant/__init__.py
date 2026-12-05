@@ -12,11 +12,12 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry, ConfigSuben
 from homeassistant.components import frontend, panel_custom
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .mcp_config import MCP_SERVERS_SCHEMA
 from .providers import PROVIDERS, Settings
 from .text_protocols import TEXT_BASES, TEXT_PROTOCOLS, migrate_text_settings
-from .websocket import VoiceSettings, VoiceSocketView, VoiceStatusView, VoiceWebView
+from .websocket import VoiceInstructionsView, VoiceSettings, VoiceSocketView, VoiceStatusView, VoiceWebView
 
 DOMAIN = "rose_assistant"
 PANEL_PATH = "rose-assistant-chat"
@@ -25,7 +26,7 @@ DEFAULT_PROMPT = (
     "Use Home Assistant tools to check or change devices. Never claim an action succeeded "
     "unless its tool result confirms success."
 )
-PLATFORMS = ["conversation", "binary_sensor", "switch", "text"]
+PLATFORMS = ["conversation", "binary_sensor", "switch"]
 def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
     if data["kind"] == "voice":
         if data.get("provider") not in PROVIDERS or "protocol" in data:
@@ -113,6 +114,7 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     hass.data[DOMAIN] = socket
     hass.http.register_view(socket)
     hass.http.register_view(VoiceStatusView(socket))
+    hass.http.register_view(VoiceInstructionsView(socket))
     hass.http.register_view(VoiceWebView(Path(__file__).parent / "web"))
     if DOMAIN in config and not hass.config_entries.async_entries(DOMAIN):
         hass.async_create_task(hass.config_entries.flow.async_init(
@@ -152,6 +154,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         mcp_titles={item.subentry_id: item.title for item in mcp_entries},
     )
     entry.runtime_data = settings, parent.id, None
+    registry = er.async_get(hass)
+    if entity_id := registry.async_get_entity_id("text", DOMAIN, f"{entry.entry_id}_instructions"):
+        registry.async_remove(entity_id)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     hass.data[DOMAIN].models[entry.entry_id] = settings
     entry.async_on_unload(entry.add_update_listener(_reload_entry))

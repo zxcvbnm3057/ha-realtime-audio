@@ -57,11 +57,6 @@
     },
     "abort": {"already_configured": "Rose Assistant is already configured."}
   },
-  "entity": {
-    "text": {
-      "instructions": {"name": "Instructions"}
-    }
-  },
   "config_subentries": {
     "mcp": {
       "entry_type": "MCP server",
