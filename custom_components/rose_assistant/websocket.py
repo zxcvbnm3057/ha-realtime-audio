@@ -188,8 +188,10 @@ class VoiceSocketView(HomeAssistantView):
             "\nThe only callable functions for this session are: " + ", ".join(names) + ". "
             "If asked what tools are available, list these exact names. Use structured function calls. "
             "Never print or speak <invoke> or <function> markup. If a tool is unavailable, say so. "
-            "If the user explicitly wants to end the voice session, call end_conversation. "
-            "When it returns ending=true, speak a brief goodbye without calling tools again."
+            "Call end_conversation as soon as the user's request is fulfilled and the user confirms it is done, "
+            "or when the user asks to stop or says goodbye; do not wait for the user to say goodbye first. "
+            "The connection closes immediately after that call with no follow-up turn, "
+            "so say anything the user should hear before calling it."
         )
         async with connect(self.hass, provider, instructions, tools, start["mode"]) as session:
             if ws.closed or self.models.get(model_id) is not settings or not settings.enabled:

@@ -148,7 +148,7 @@ function play(state, data) {
 }
 
 function finishPlayback(state) {
-  if (current !== state || !state.farewellReady || state.playing.size || state.playbackFinished) return;
+  if (current !== state || !state.awaitingPlayback || state.playing.size || state.playbackFinished) return;
   state.playbackFinished = true;
   const timestamp = state.context.getOutputTimestamp?.();
   const audibleTime = timestamp?.contextTime;
@@ -243,7 +243,7 @@ connect.onclick = async () => {
         speak.disabled = true;
         status.textContent = '正在结束对话';
         if (event.type === 'session_ended') {
-          state.farewellReady = true;
+          state.awaitingPlayback = true;
           state.closeMessage = '对话已结束';
           finishPlayback(state);
         }

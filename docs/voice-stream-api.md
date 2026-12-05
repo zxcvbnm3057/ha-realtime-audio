@@ -78,8 +78,8 @@
 | `tool_result` | `name`、`ok` | 结构化工具调用的执行状态。 |
 | `response_done` | `response_id` | 当前模型响应请求了工具，插件回传结果后继续生成。 |
 | `turn_done` | `response_id`、`status`（`completed` 或 `cancelled`） | 当前回复结束。客户端播放器可能还有已缓冲的音频。 |
-| `session_ending` | 无 | 模型调用了结束工具。停止上传录音并继续播放返回的音频。 |
-| `session_ended` | 无 | 服务端已完成告别轮的处理。播完队列后发送 `playback_finished`。 |
+| `session_ending` | 无 | 模型调用了结束工具。停止上传录音，继续播放已缓冲的音频。 |
+| `session_ended` | 无 | 会话不再生成新回复。播完缓存队列后发送 `playback_finished`。 |
 | `error` | `code` | 见下文。 |
 
 字幕事件使用统一字段。用户转写的 `response_id` 和助手字幕的 `item_id` 可能为空。输入转写可能晚于回复到达。
@@ -100,10 +100,10 @@ sequenceDiagram
     C->>H: commit（手动模式）
     H-->>C: 字幕事件和回复 PCM
     H-->>C: turn_done
-    C->>H: 下一轮录音（请求结束对话）
+    C->>H: 下一轮录音（任务已完成或用户要求结束）
     C->>H: commit（手动模式）
     H-->>C: session_ending（模型调用结束工具）
-    H-->>C: 告别 PCM 和 session_ended
+    H-->>C: session_ended
     C->>H: playback_finished（播放器已播完）
     H-->>C: WebSocket Close
 ```
@@ -122,4 +122,4 @@ sequenceDiagram
 
 不可恢复的错误通常会先发送 `error`，再以 WebSocket `1011` 关闭。客户端应同时处理 WebSocket 自身的关闭事件，例如帧太大或网络断开。HA 停止、模型卸载或关闭相关调用开关时，服务端可用 `1001` 关闭连接。客户端也可以直接关闭连接。
 
-服务端使用 20 秒 WebSocket 心跳。语音处理开始后，`conversation_idle_seconds` 默认 60 秒，每段非空模型音频刷新计时。此超时独立于心跳。发送 `session_ended` 后，服务端最多等待客户端确认告别播放 120 秒。选定模型并开始初始化会话后，另有 30 分钟总时限，包含初始化、对话和结束等待。两个时限中先到期的生效。
+服务端使用 20 秒 WebSocket 心跳。语音处理开始后，`conversation_idle_seconds` 默认 60 秒，每段非空模型音频刷新计时。此超时独立于心跳。调用结束工具后，服务端不再回传结果或请求告别轮，只发送 `session_ending` 和 `session_ended`，并最多等待客户端确认播放完成 120 秒。选定模型并开始初始化会话后，另有 30 分钟总时限，包含初始化、对话和结束等待。两个时限中先到期的生效。

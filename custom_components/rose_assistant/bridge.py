@@ -13,7 +13,10 @@ MAX_TOOL_CALLS = 32
 END_TOOL_NAME = "end_conversation"
 END_TOOL = {
     "name": END_TOOL_NAME,
-    "description": "End this voice session when the user explicitly asks to stop or says goodbye.",
+    "description": (
+        "End this voice session once the user's request is done and confirmed, or when the user asks to stop. "
+        "Do not wait for the user to say goodbye. The session closes right after this call."
+    ),
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
 }
 
@@ -49,7 +52,7 @@ class VoiceBridge:
         audio_bytes = 0
         pending_truncation: tuple[str, int, int] | None = None
         ending = False
-        farewell_ready = False
+        awaiting_playback = False
 
         async def clear_audio() -> None:
             nonlocal audio_item, pending_truncation
@@ -80,7 +83,7 @@ class VoiceBridge:
                     continue
                 command = message.get("type")
                 if ending:
-                    if command == "playback_finished" and farewell_ready:
+                    if command == "playback_finished" and awaiting_playback:
                         return
                     continue
                 if command == "commit" and self.mode == "manual":
@@ -113,7 +116,7 @@ class VoiceBridge:
                     raise ClientError("invalid_command")
 
         async def download() -> None:
-            nonlocal audio_item, audio_bytes, ending, farewell_ready
+            nonlocal audio_item, audio_bytes, ending, awaiting_playback
             seen: set[str] = set()
             pending_calls: dict[str, dict[str, ToolCall]] = {}
             async for event in self.session.events():
@@ -164,11 +167,6 @@ class VoiceBridge:
                     interrupted = event.response_id in self.interrupted
                     self.interrupted.discard(event.response_id)
                     calls = pending_calls.pop(event.response_id, {})
-                    if ending:
-                        farewell_ready = True
-                        timeout.reschedule(loop.time() + 120)
-                        await send_json({"type": "session_ended"})
-                        await asyncio.Future()
                     if interrupted or event.kind == "cancelled":
                         if self.last_audio_response == event.response_id:
                             self.last_audio_response = ""
@@ -192,7 +190,7 @@ class VoiceBridge:
                                 raise ProviderError("tool_call_limit_or_duplicate")
                             seen.add(call.call_id)
                             if call.name == END_TOOL_NAME:
-                                result = ({"ending": True, "instruction": "Say one brief audible goodbye now, without calling tools."}
+                                result = ({"ending": True}
                                           if _valid_end_arguments(call.arguments) else {"error": "invalid_arguments"})
                             elif end_requested:
                                 result = {"error": "session_ending"}
@@ -202,8 +200,13 @@ class VoiceBridge:
                                              "ok": not bool(result.get("error"))})
                             results.append((call.call_id, result))
                         if end_requested:
-                            ending = True
+                            # No tool result goes back to the model: the conversation is over. Stop
+                            # recording now and close once the client has played what it buffered.
+                            ending = awaiting_playback = True
+                            timeout.reschedule(loop.time() + 120)
                             await send_json({"type": "session_ending"})
+                            await send_json({"type": "session_ended"})
+                            await asyncio.Future()
                         await send_json({"type": "response_done", "response_id": event.response_id})
                         await self.session.tool_results(results)
                         continue

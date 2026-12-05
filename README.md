@@ -40,7 +40,7 @@
 
 语音模型默认加载与文本模型选择 **Device control** 时相同的 HA Assist 内置工具集。外部 MCP 是可选扩展，可通过相应子设备的 **Allow unauthenticated voice calls** 开关启用，开启后需重新连接语音页。页面显示发送给模型的工具名、MCP 加载状态和结构化调用的执行状态。只有协议层的函数调用事件可以触发工具，字幕中的 `<invoke>` 或 `<function>` 只是模型输出。
 
-说「结束对话」可触发内置 `end_conversation` 工具。服务端发送 `session_ending` 后停止接收录音；收到模型告别轮次的音频和 `session_ended` 后，客户端播完缓存音频并发送 `{"type":"playback_finished"}`，服务端随即关闭连接。
+任务完成并经用户确认，或用户明确要求结束时，模型会调用内置 `end_conversation` 工具。该调用不再把结果回传给模型，也没有告别轮：服务端直接发送 `session_ending` 和 `session_ended`，页面停止录音，播完已缓存的音频后发送 `{"type":"playback_finished"}`，服务端随即关闭连接。
 
 OpenAI Realtime 被打断时，网页会报告实际播放进度，以便服务端从对话上下文裁掉未播出的音频。自定义客户端可在带音频项信息的 `clear_audio` 后发送 `playback_interrupted`，包含 `item_id`、`content_index` 和已播放的 `audio_end_ms`。
 

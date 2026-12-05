@@ -26,15 +26,13 @@ class ModelEndpointTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_qwen_structured_end_call_ignores_markup_and_waits_for_playback(self):
+    async def test_structured_end_call_closes_without_model_follow_up(self):
         ending = asyncio.Event()
-        drained = asyncio.Event()
         output = []
 
         async def incoming():
             await ending.wait()
             yield b"\x01\x02"
-            await drained.wait()
             yield {"type": "playback_finished"}
 
         async def upstream():
@@ -42,17 +40,12 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             yield {"type": "response.function_call_arguments.done", "response_id": "r1", "call_id": "c1",
                    "name": "end_conversation", "arguments": "{}"}
             yield {"type": "response.done", "response": {"id": "r1", "status": "completed", "output": []}}
-            yield {"type": "response.audio.delta", "response_id": "r2", "delta": "AQI="}
-            yield {"type": "response.done", "response": {"id": "r2", "status": "completed"}}
+            await asyncio.Event().wait()
 
         async def record(message):
             output.append(message)
-            if isinstance(message, dict):
-                if message["type"] == "session_ending":
-                    ending.set()
-                elif message["type"] == "session_ended":
-                    self.assertIn(b"\x01\x02", output)
-                    drained.set()
+            if isinstance(message, dict) and message["type"] == "session_ending":
+                ending.set()
 
         async def unexpected(_):
             self.fail("No external tool should run")
@@ -63,12 +56,14 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         ])
         session = providers.RealtimeSession(provider, record, upstream())
         await bridge.VoiceBridge(session, 16000, "smart_turn_v2").run(incoming(), record, record, unexpected, 1)
-        wire_items = [item["item"] for item in output if isinstance(item, dict) and item["type"] == "conversation.item.create"]
-        self.assertEqual(len(wire_items), 1)
-        self.assertEqual(wire_items[0]["call_id"], "c1")
-        self.assertTrue(bridge.json_object(wire_items[0]["output"])["ending"])
-        self.assertTrue(drained.is_set())
-        self.assertFalse(any(isinstance(item, dict) and item["type"] == "input_audio_buffer.append" for item in output))
+        self.assertEqual(
+            [item["type"] for item in output
+             if isinstance(item, dict) and item["type"] in ("conversation.item.create", "response.create")],
+            [],
+        )
+        self.assertLess(output.index({"type": "session_ending"}), output.index({"type": "session_ended"}))
+        self.assertTrue(ending.is_set())
+        self.assertNotIn(b"\x01\x02", output)
 
     async def test_openai_barge_in_truncates_to_client_playback_position(self):
         interrupted = asyncio.Event()
