@@ -158,6 +158,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         {name: provider}, options["instructions"],
         servers, options["conversation_idle_seconds"], title=entry.title,
         mcp_titles={item.subentry_id: item.title for item in mcp_entries},
+        device_id=parent.id,
         turn_mode=options.get("turn_mode", "auto"),
         **{key: options.get(key, default) for key, default in VOICE_TIMERS.items()},
     )

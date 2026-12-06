@@ -26,6 +26,41 @@ class ModelEndpointTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_speech_activity_uses_turn_events_and_first_audio(self):
+        activity = []
+        finished = asyncio.Event()
+
+        async def upstream():
+            yield {"type": "input_audio_buffer.speech_started"}
+            yield {"type": "input_audio_buffer.speech_started"}
+            yield {"type": "input_audio_buffer.speech_stopped"}
+            yield {"type": "response.created", "response": {"id": "text-only"}}
+            yield {"type": "response.done", "response": {"id": "text-only", "status": "completed"}}
+            yield {"type": "response.created", "response": {"id": "spoken"}}
+            for _ in range(2):
+                yield {"type": "response.audio.delta", "response_id": "spoken", "delta": "AQI="}
+            yield {"type": "response.done", "response": {"id": "spoken", "status": "completed"}}
+            await asyncio.Future()
+
+        async def incoming():
+            await finished.wait()
+            for message in ():
+                yield message
+
+        async def ignore(_):
+            pass
+
+        async def notify(message):
+            if message["type"] == "turn_done" and message["response_id"] == "spoken":
+                finished.set()
+
+        provider = providers.QwenRealtime(providers.Settings("test", "qwen", "voice"))
+        session = providers.RealtimeSession(provider, ignore, upstream())
+        await asyncio.wait_for(bridge.VoiceBridge(session, 16000, "smart_turn_v2").run(
+            incoming(), notify, ignore, ignore, 1, on_speech_started=activity.append,
+        ), 2)
+        self.assertEqual(activity, ["user_speech_started", "model_speech_started"])
+
     async def test_idle_deadline_starts_after_playback_ack_and_yields_to_new_turn(self):
         for followup in (None, "committed", "invalid"):
             with self.subTest(followup=followup):

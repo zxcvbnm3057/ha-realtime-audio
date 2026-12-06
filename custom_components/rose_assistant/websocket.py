@@ -10,12 +10,13 @@ from aiohttp import ClientError as HTTPClientError, WSMsgType, web
 import voluptuous as vol
 
 from homeassistant.components.http import HomeAssistantView
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import ATTR_DEVICE_ID, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .bridge import ClientError, END_TOOL, MAX_FRAME_BYTES, VoiceBridge, json_object
 from .connection import connect
+from .logbook import EVENT_VOICE_ACTIVITY
 from .providers import Json, ProviderError, QwenRealtime, RealtimeProvider
 from .tools import prepare_tools
 
@@ -126,6 +127,7 @@ class VoiceSettings:
     opening_delay_ms: int = VOICE_TIMERS["opening_delay_ms"]
     playback_idle_ms: int = VOICE_TIMERS["playback_idle_ms"]
     turn_mode: str = "auto"
+    device_id: str = ""
 
     @property
     def turn_modes(self) -> tuple[str, ...]:
@@ -225,8 +227,18 @@ class VoiceSocketView(HomeAssistantView):
         self, ws: web.WebSocketResponse, model_id: str, settings: VoiceSettings,
         provider: RealtimeProvider, start: Json,
     ) -> None:
+        context = Context()
+
+        def record_activity(event: str) -> None:
+            self.hass.bus.async_fire(EVENT_VOICE_ACTIVITY, {
+                ATTR_DEVICE_ID: settings.device_id,
+                "name": settings.title,
+                "event": event,
+                "conversation_id": context.id,
+            }, context=context)
+
         instructions, tools, call_tool, reports = await prepare_tools(
-            self.hass, Context(), self.hass.config.language, None,
+            self.hass, context, self.hass.config.language, None,
             settings.instructions,
             {name: config for name, config in settings.mcp_servers.items() if name in settings.enabled_mcp},
             lambda name: self.models.get(model_id) is settings and settings.enabled and name in settings.enabled_mcp,
@@ -251,15 +263,20 @@ class VoiceSocketView(HomeAssistantView):
         async with connect(self.hass, provider, instructions, tools, start["mode"]) as session:
             if ws.closed or self.models.get(model_id) is not settings or not settings.enabled:
                 return
-            await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le",
-                                "tools": names, "mcp_status": mcp_status})
-            bridge = VoiceBridge(session, start["input_rate"], start["mode"])
-            await bridge.run(
-                _client_messages(ws), ws.send_json, ws.send_bytes, call_tool,
-                settings.reply_idle_seconds,
-                opening_delay_ms=settings.opening_delay_ms,
-                playback_idle_ms=settings.playback_idle_ms if start["playback_ack"] else 0,
-            )
+            record_activity("conversation_started")
+            try:
+                await ws.send_json({"type": "ready", "output_rate": provider.output_rate, "format": "pcm_s16le",
+                                    "tools": names, "mcp_status": mcp_status})
+                bridge = VoiceBridge(session, start["input_rate"], start["mode"])
+                await bridge.run(
+                    _client_messages(ws), ws.send_json, ws.send_bytes, call_tool,
+                    settings.reply_idle_seconds,
+                    opening_delay_ms=settings.opening_delay_ms,
+                    playback_idle_ms=settings.playback_idle_ms if start["playback_ack"] else 0,
+                    on_speech_started=record_activity,
+                )
+            finally:
+                record_activity("conversation_ended")
 
 
 async def _client_messages(ws: web.WebSocketResponse) -> AsyncIterator[Json | bytes]:

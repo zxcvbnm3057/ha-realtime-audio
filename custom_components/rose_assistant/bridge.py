@@ -47,6 +47,7 @@ class VoiceBridge:
         *,
         opening_delay_ms: int = 0,
         playback_idle_ms: int = 0,
+        on_speech_started: Callable[[str], None] | None = None,
     ) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + reply_idle_seconds
@@ -171,15 +172,17 @@ class VoiceBridge:
                     opening_confirmed.set()
                 elif event.kind == "opening_confirmed":
                     opening_confirmed.set()
-                if event.kind == "audio" and isinstance(event.data, bytes) and event.data:
+                if event.kind == "audio" and isinstance(event.data, bytes) and event.data and not ending:
                     now = loop.time()
                     expires_at = timeout.when()
                     if expires_at is not None and now >= expires_at:
                         raise ProviderError("model_reply_timeout")
                     timeout.reschedule(now + reply_idle_seconds)
                     if event.response_id not in self.interrupted:
-                        if playback_idle_ms:
+                        if event.response_id not in response_audio:
                             response_audio.add(event.response_id)
+                            if on_speech_started is not None:
+                                on_speech_started("model_speech_started")
                         self.last_audio_response = event.response_id
                         if event.item_id and isinstance(self.session.provider, OpenAIRealtime):
                             key = event.item_id, event.content_index
@@ -218,6 +221,8 @@ class VoiceBridge:
                     if len(staged) > MAX_TOOL_CALLS:
                         raise ProviderError("tool_call_limit_or_duplicate")
                 elif event.kind == "speech_started" and not ending:
+                    if not user_speaking and on_speech_started is not None:
+                        on_speech_started("user_speech_started")
                     user_speaking = True
                     if pending_playback is not None and self.last_audio_response:
                         # The client will discard the interrupted playback and its ACK.
@@ -291,7 +296,7 @@ class VoiceBridge:
                         continue
                     self.busy = False
                     done = {"type": "turn_done", "status": event.kind, "response_id": event.response_id}
-                    if had_audio and event.response_id:
+                    if playback_idle_ms and had_audio and event.response_id:
                         pending_playback = event.response_id
                         playback_acknowledged = idle_after_playback = False
                         timeout.reschedule(loop.time() + max(120, reply_idle_seconds))
