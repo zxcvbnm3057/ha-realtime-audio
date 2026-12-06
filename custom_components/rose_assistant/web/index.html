@@ -16,11 +16,18 @@
   <button id="stop" disabled>断开</button>
   <p id="status" role="status"></p>
   <details id="prompt-editor" hidden>
-    <summary>调试助手提示词</summary>
+    <summary>提示词与语音设置</summary>
     <p>保存会更新所选模型的配置。若正在通话，保存后请重新连接。</p>
     <label for="prompt">助手指令</label><br>
     <textarea id="prompt" rows="8" cols="60" style="max-width:100%;box-sizing:border-box" disabled></textarea><br>
-    <button id="load-prompt">读取当前提示词</button>
+    <p><label>自动轮次模式 <select id="turn-mode">
+      <option value="auto">按模型默认</option>
+      <option value="vad">服务端 VAD</option>
+      <option value="smart_turn_v2">Smart Turn V2（Qwen）</option>
+    </select></label></p>
+    <p><label>开场问候等待时间（毫秒，0 为关闭） <input id="opening-delay" type="number" min="0" max="60000" step="1" required></label></p>
+    <p><label>播放后空闲断开时间（毫秒，0 为关闭） <input id="playback-idle" type="number" min="0" max="60000" step="1" required></label></p>
+    <button id="load-prompt">读取当前模型设置</button>
     <button id="save-prompt" disabled>保存到模型配置</button>
     <p id="prompt-status" role="status"></p>
   </details>

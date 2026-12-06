@@ -46,6 +46,7 @@ class VoiceBridge:
         reply_idle_seconds: float,
         *,
         opening_delay_ms: int = 0,
+        playback_idle_ms: int = 0,
     ) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + reply_idle_seconds
@@ -55,6 +56,11 @@ class VoiceBridge:
         pending_truncation: tuple[str, int, int] | None = None
         ending = False
         awaiting_playback = False
+        pending_playback = None
+        playback_acknowledged = False
+        user_speaking = False
+        idle_after_playback = False
+        response_audio = set()
         opening_activity = asyncio.Event()
         opening_confirmed = asyncio.Event()
         opening_deadline = loop.time() + opening_delay_ms / 1000
@@ -90,7 +96,7 @@ class VoiceBridge:
             await send_json(message)
 
         async def upload() -> None:
-            nonlocal pending_truncation
+            nonlocal pending_truncation, playback_acknowledged, idle_after_playback
             async for message in incoming:
                 if isinstance(message, bytes):
                     if not message or len(message) % 2 or len(message) > MAX_FRAME_BYTES:
@@ -100,6 +106,8 @@ class VoiceBridge:
                     if self.mode == "manual" and self.busy:
                         await send_json({"type": "error", "code": "response_in_progress"})
                         continue
+                    if self.mode == "manual" and pending_playback is not None:
+                        reset_playback_wait()
                     if data := self.resampler.convert(message):
                         await self.session.audio(data)
                         if self.mode == "manual":
@@ -107,10 +115,16 @@ class VoiceBridge:
                     continue
                 command = message.get("type")
                 if ending:
-                    if command == "playback_finished" and awaiting_playback:
+                    if command == "playback_finished" and awaiting_playback and "response_id" not in message:
                         return
                     continue
-                if command == "commit" and self.mode == "manual":
+                if command == "playback_finished" and isinstance(message.get("response_id"), str):
+                    if pending_playback == message["response_id"] and not playback_acknowledged:
+                        playback_acknowledged = True
+                        if not user_speaking:
+                            idle_after_playback = True
+                            timeout.reschedule(loop.time() + playback_idle_ms / 1000)
+                elif command == "commit" and self.mode == "manual":
                     if self.busy or self.buffered < self.minimum_bytes:
                         code = "response_in_progress" if self.busy else "audio_too_short"
                         await send_json({"type": "error", "code": code})
@@ -118,6 +132,7 @@ class VoiceBridge:
                     self.busy = True
                     self.buffered = 0
                     self.resampler = Resampler(self.resampler.source_rate, self.resampler.target_rate)
+                    reset_playback_wait()
                     await self.session.commit()
                 elif command == "cancel" and self.mode == "manual":
                     if self.active_response and self.active_response not in self.interrupted:
@@ -139,8 +154,15 @@ class VoiceBridge:
                 else:
                     raise ClientError("invalid_command")
 
+        def reset_playback_wait() -> None:
+            nonlocal pending_playback, playback_acknowledged, idle_after_playback
+            pending_playback = None
+            playback_acknowledged = idle_after_playback = False
+            timeout.reschedule(loop.time() + reply_idle_seconds)
+
         async def download() -> None:
             nonlocal audio_item, audio_bytes, ending, awaiting_playback
+            nonlocal pending_playback, playback_acknowledged, user_speaking, idle_after_playback
             seen: set[str] = set()
             pending_calls: dict[str, dict[str, ToolCall]] = {}
             async for event in self.session.events():
@@ -156,6 +178,8 @@ class VoiceBridge:
                         raise ProviderError("model_reply_timeout")
                     timeout.reschedule(now + reply_idle_seconds)
                     if event.response_id not in self.interrupted:
+                        if playback_idle_ms:
+                            response_audio.add(event.response_id)
                         self.last_audio_response = event.response_id
                         if event.item_id and isinstance(self.session.provider, OpenAIRealtime):
                             key = event.item_id, event.content_index
@@ -171,8 +195,20 @@ class VoiceBridge:
                         await send_json({"type": event.kind, "text": event.data,
                                          "response_id": event.response_id, "item_id": event.item_id})
                 elif event.kind in ("input_committed", "user_text_discard"):
+                    if event.kind == "input_committed":
+                        user_speaking = False
+                        if pending_playback is not None:
+                            reset_playback_wait()
+                    elif user_speaking:
+                        user_speaking = False
+                        if playback_acknowledged:
+                            idle_after_playback = True
+                            timeout.reschedule(loop.time() + playback_idle_ms / 1000)
                     await send_json({"type": event.kind, "item_id": event.item_id})
                 elif event.kind == "response_started":
+                    user_speaking = False
+                    if pending_playback is not None:
+                        reset_playback_wait()
                     self.active_response = event.response_id
                     await send_json({"type": event.kind, "response_id": event.response_id})
                 elif event.kind == "tool_arguments_done" and isinstance(event.data, tuple):
@@ -182,6 +218,13 @@ class VoiceBridge:
                     if len(staged) > MAX_TOOL_CALLS:
                         raise ProviderError("tool_call_limit_or_duplicate")
                 elif event.kind == "speech_started" and not ending:
+                    user_speaking = True
+                    if pending_playback is not None and self.last_audio_response:
+                        # The client will discard the interrupted playback and its ACK.
+                        playback_acknowledged = True
+                    if idle_after_playback:
+                        idle_after_playback = False
+                        timeout.reschedule(loop.time() + reply_idle_seconds)
                     if self.active_response:
                         self.interrupted.add(self.active_response)
                     if self.last_audio_response:
@@ -189,8 +232,14 @@ class VoiceBridge:
                         await clear_audio()
                     await send_json({"type": event.kind})
                 elif event.kind == "speech_stopped":
+                    user_speaking = False
+                    if playback_acknowledged:
+                        idle_after_playback = True
+                        timeout.reschedule(loop.time() + playback_idle_ms / 1000)
                     await send_json({"type": event.kind})
                 elif event.kind in ("completed", "cancelled"):
+                    had_audio = event.response_id in response_audio
+                    response_audio.discard(event.response_id)
                     if self.active_response == event.response_id:
                         self.active_response = ""
                     interrupted = event.response_id in self.interrupted
@@ -232,6 +281,7 @@ class VoiceBridge:
                             # No tool result goes back to the model: the conversation is over. Stop
                             # recording now and close once the client has played what it buffered.
                             ending = awaiting_playback = True
+                            idle_after_playback = False
                             timeout.reschedule(loop.time() + 120)
                             await send_json({"type": "session_ending"})
                             await send_json({"type": "session_ended"})
@@ -240,8 +290,13 @@ class VoiceBridge:
                         await self.session.tool_results(results)
                         continue
                     self.busy = False
-                    await send_json({"type": "turn_done", "status": event.kind,
-                                     "response_id": event.response_id})
+                    done = {"type": "turn_done", "status": event.kind, "response_id": event.response_id}
+                    if had_audio and event.response_id:
+                        pending_playback = event.response_id
+                        playback_acknowledged = idle_after_playback = False
+                        timeout.reschedule(loop.time() + max(120, reply_idle_seconds))
+                        done["playback_ack"] = True
+                    await send_json(done)
 
         tasks = [asyncio.create_task(upload()), asyncio.create_task(download())]
         opening_task = None
@@ -259,6 +314,9 @@ class VoiceBridge:
                         break
         except TimeoutError as exc:
             if timeout.expired():
+                if idle_after_playback:
+                    await send_json({"type": "session_idle"})
+                    return
                 raise ProviderError("model_reply_timeout") from exc
             raise
         finally:

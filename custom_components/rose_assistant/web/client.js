@@ -8,6 +8,9 @@ const refreshModels = get('refresh-models');
 const mode = get('mode');
 const promptEditor = get('prompt-editor');
 const prompt = get('prompt');
+const turnMode = get('turn-mode');
+const openingDelay = get('opening-delay');
+const playbackIdle = get('playback-idle');
 const loadPrompt = get('load-prompt');
 const savePrompt = get('save-prompt');
 const promptStatus = get('prompt-status');
@@ -15,39 +18,50 @@ let current;
 let models = [];
 
 async function loadInstructions() {
-  if (!provider.value) return;
+  const modelId = provider.value;
+  if (!modelId) return;
+  savePrompt.disabled = true;
   prompt.disabled = loadPrompt.disabled = true;
   promptStatus.textContent = '正在读取';
   try {
-    const response = await fetch(`/api/rose_assistant/models/${encodeURIComponent(provider.value)}/instructions`);
+    const response = await fetch(`/api/rose_assistant/models/${encodeURIComponent(modelId)}/instructions`);
     if (!response.ok) throw new Error(`HA HTTP ${response.status}`);
-    prompt.value = (await response.json()).instructions;
+    const settings = await response.json();
+    if (provider.value !== modelId) return;
+    prompt.value = settings.instructions;
+    turnMode.querySelector('[value="smart_turn_v2"]').disabled = models.find(model => model.id === modelId)?.provider !== 'qwen';
+    turnMode.value = settings.turn_mode;
+    openingDelay.value = settings.opening_delay_ms;
+    playbackIdle.value = settings.playback_idle_ms;
     promptEditor.hidden = false;
     savePrompt.disabled = false;
     promptStatus.textContent = '';
   } catch (error) {
+    if (provider.value !== modelId) return;
     promptEditor.hidden = true;
     promptStatus.textContent = error.message;
   } finally {
-    prompt.disabled = loadPrompt.disabled = false;
+    if (provider.value === modelId) prompt.disabled = loadPrompt.disabled = false;
   }
 }
 
 async function saveInstructions() {
-  if (!provider.value) return;
+  const modelId = provider.value;
+  if (!modelId || !openingDelay.reportValidity() || !playbackIdle.reportValidity()) return;
   savePrompt.disabled = true;
   promptStatus.textContent = '正在保存';
   try {
-    const response = await fetch(`/api/rose_assistant/models/${encodeURIComponent(provider.value)}/instructions`, {
+    const response = await fetch(`/api/rose_assistant/models/${encodeURIComponent(modelId)}/instructions`, {
       method: 'PUT', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({instructions: prompt.value}),
+      body: JSON.stringify({instructions: prompt.value, turn_mode: turnMode.value,
+        opening_delay_ms: openingDelay.valueAsNumber, playback_idle_ms: playbackIdle.valueAsNumber}),
     });
     if (!response.ok) throw new Error(`HA HTTP ${response.status}`);
-    promptStatus.textContent = '已保存，请重新连接以使用新提示词';
+    if (provider.value === modelId) promptStatus.textContent = '已保存，请重新连接以使用新设置';
   } catch (error) {
-    promptStatus.textContent = error.message;
+    if (provider.value === modelId) promptStatus.textContent = error.message;
   } finally {
-    savePrompt.disabled = false;
+    if (provider.value === modelId) savePrompt.disabled = false;
   }
 }
 
@@ -152,6 +166,9 @@ async function loadModels() {
 }
 
 function clearAudio(state) {
+  clearTimeout(state.finishTimer);
+  state.finishTimer = undefined;
+  state.pendingPlayback = undefined;
   for (const source of state.playing) source.stop();
   state.playing.clear();
   state.nextTime = 0;
@@ -192,16 +209,18 @@ function play(state, data) {
 }
 
 function finishPlayback(state) {
-  if (current !== state || !state.awaitingPlayback || state.playing.size || state.playbackFinished) return;
-  state.playbackFinished = true;
+  const pending = state.pendingPlayback;
+  if (current !== state || !pending || state.playing.size || state.finishTimer !== undefined) return;
   const timestamp = state.context.getOutputTimestamp?.();
   const audibleTime = timestamp?.contextTime;
   const delay = audibleTime > 0
     ? Math.max(0, state.nextTime - audibleTime)
     : (state.context.baseLatency || 0) + (state.context.outputLatency || 0);
   state.finishTimer = setTimeout(() => {
-    if (current === state && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({ type: 'playback_finished' }));
+    state.finishTimer = undefined;
+    if (current === state && state.pendingPlayback === pending && state.ws.readyState === WebSocket.OPEN) {
+      state.pendingPlayback = undefined;
+      state.ws.send(JSON.stringify({ type: 'playback_finished', ...pending }));
     }
   }, delay * 1000);
 }
@@ -245,7 +264,7 @@ connect.onclick = async () => {
     ws.onopen = () => ws.send(JSON.stringify({
       type: 'start', model_id: model.id, format: 'pcm_s16le',
       input_rate: state.context.sampleRate,
-      mode: state.mode === 'manual' ? 'manual' : model.provider === 'qwen' ? 'smart_turn_v2' : 'vad',
+      mode: state.mode === 'manual' ? 'manual' : 'auto', playback_ack: true,
     }));
     ws.onclose = () => disconnect(state, state.closeMessage || '连接已关闭');
     ws.onerror = () => disconnect(state, 'WebSocket 连接失败');
@@ -287,7 +306,9 @@ connect.onclick = async () => {
         speak.disabled = true;
         status.textContent = '正在结束对话';
         if (event.type === 'session_ended') {
-          state.awaitingPlayback = true;
+          clearTimeout(state.finishTimer);
+          state.finishTimer = undefined;
+          state.pendingPlayback = {};
           state.closeMessage = '对话已结束';
           finishPlayback(state);
         }
@@ -307,7 +328,15 @@ connect.onclick = async () => {
       } else if (event.type === 'error' && event.code === 'model_reply_timeout') {
         speak.disabled = true;
         state.closeMessage = '模型回复超时，会话已结束';
+      } else if (event.type === 'session_idle') {
+        state.closeMessage = '播放后未检测到新的对话轮次，会话已结束';
       } else if (event.type === 'turn_done' || event.type === 'error') {
+        if (event.playback_ack) {
+          clearTimeout(state.finishTimer);
+          state.finishTimer = undefined;
+          state.pendingPlayback = { response_id: event.response_id };
+          finishPlayback(state);
+        }
         state.awaitingReply = false;
         updateManualButton(state);
         status.textContent = event.code || '回复已生成';

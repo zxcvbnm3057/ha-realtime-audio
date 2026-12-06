@@ -20,6 +20,8 @@ from .providers import Json, ProviderError, QwenRealtime, RealtimeProvider
 from .tools import prepare_tools
 
 WS_URL = "/api/rose_assistant/ws"
+VOICE_TIMERS = {"opening_delay_ms": 5000, "playback_idle_ms": 10000}
+MAX_VOICE_TIMER_MS = 60000
 _LOGGER = logging.getLogger(__name__)
 _START = vol.Schema({
     vol.Required("type"): "start",
@@ -27,7 +29,8 @@ _START = vol.Schema({
     vol.Optional("model_id"): str,
     vol.Required("input_rate"): vol.All(int, vol.Range(min=8000, max=96000)),
     vol.Required("format"): "pcm_s16le",
-    vol.Optional("mode", default="manual"): vol.In(("manual", "vad", "smart_turn_v2")),
+    vol.Optional("mode", default="manual"): vol.In(("manual", "auto", "vad", "smart_turn_v2")),
+    vol.Optional("playback_ack", default=False): bool,
 })
 
 
@@ -85,22 +88,28 @@ class VoiceInstructionsView(HomeAssistantView):
 
     async def get(self, request: web.Request, model_id: str) -> web.Response:
         settings = self._model(request, model_id)
-        return web.json_response({"instructions": settings.instructions}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"instructions": settings.instructions, "turn_mode": settings.turn_mode,
+                                  **{key: getattr(settings, key) for key in VOICE_TIMERS}},
+                                 headers={"Cache-Control": "no-store"})
 
     async def put(self, request: web.Request, model_id: str) -> web.Response:
-        self._model(request, model_id)
+        settings = self._model(request, model_id)
         if request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType()
         try:
             data = json_object(await request.text())
         except (ClientError, UnicodeError) as exc:
             raise web.HTTPBadRequest() from exc
-        if data.keys() != {"instructions"} or not isinstance(data["instructions"], str):
+        if (not isinstance(data.get("instructions"), str)
+                or data.keys() - {"instructions", "turn_mode", *VOICE_TIMERS}
+                or any(type(data[key]) is not int or not 0 <= data[key] <= MAX_VOICE_TIMER_MS
+                       for key in data.keys() & VOICE_TIMERS)
+                or ("turn_mode" in data and data["turn_mode"] not in settings.turn_modes)):
             raise web.HTTPBadRequest()
         entries = self.socket.hass.config_entries
         if (entry := entries.async_get_entry(model_id)) is None:
             raise web.HTTPNotFound()
-        entries.async_update_entry(entry, data={**entry.data, "instructions": data["instructions"]})
+        entries.async_update_entry(entry, data={**entry.data, **data})
         return web.json_response({"saved": True})
 
 
@@ -114,7 +123,13 @@ class VoiceSettings:
     mcp_titles: dict[str, str] = field(default_factory=dict)
     enabled: bool = True
     enabled_mcp: set[str] = field(default_factory=set)
-    opening_delay_ms: int = 5000
+    opening_delay_ms: int = VOICE_TIMERS["opening_delay_ms"]
+    playback_idle_ms: int = VOICE_TIMERS["playback_idle_ms"]
+    turn_mode: str = "auto"
+
+    @property
+    def turn_modes(self) -> tuple[str, ...]:
+        return ("auto", "vad", "smart_turn_v2") if "qwen" in self.providers else ("auto", "vad")
 
 
 class VoiceSocketView(HomeAssistantView):
@@ -169,6 +184,10 @@ class VoiceSocketView(HomeAssistantView):
                 provider_name, provider = next(iter(settings.providers.items()))
                 if start.get("provider", provider_name) != provider_name:
                     raise ClientError("provider_mismatch")
+                if start["mode"] == "auto":
+                    start["mode"] = settings.turn_mode
+                    if start["mode"] == "auto":
+                        start["mode"] = "smart_turn_v2" if isinstance(provider, QwenRealtime) else "vad"
                 if start["mode"] == "smart_turn_v2" and not isinstance(provider, QwenRealtime):
                     raise ClientError("unsupported_turn_mode")
             except vol.Invalid as exc:
@@ -239,6 +258,7 @@ class VoiceSocketView(HomeAssistantView):
                 _client_messages(ws), ws.send_json, ws.send_bytes, call_tool,
                 settings.reply_idle_seconds,
                 opening_delay_ms=settings.opening_delay_ms,
+                playback_idle_ms=settings.playback_idle_ms if start["playback_ack"] else 0,
             )
 
 

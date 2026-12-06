@@ -17,7 +17,9 @@ from homeassistant.helpers import entity_registry as er
 from .mcp_config import MCP_SERVERS_SCHEMA
 from .providers import PROVIDERS, Settings
 from .text_protocols import TEXT_BASES, TEXT_PROTOCOLS, migrate_text_settings
-from .websocket import VoiceInstructionsView, VoiceSettings, VoiceSocketView, VoiceStatusView, VoiceWebView
+from .websocket import (
+    MAX_VOICE_TIMER_MS, VOICE_TIMERS, VoiceInstructionsView, VoiceSettings, VoiceSocketView, VoiceStatusView, VoiceWebView,
+)
 
 DOMAIN = "rose_assistant"
 PANEL_PATH = "rose-assistant-chat"
@@ -31,6 +33,8 @@ def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
     if data["kind"] == "voice":
         if data.get("provider") not in PROVIDERS or "protocol" in data:
             raise vol.Invalid("Invalid realtime provider", path=["provider"])
+        if data.get("turn_mode") == "smart_turn_v2" and data["provider"] != "qwen":
+            raise vol.Invalid("Smart Turn requires Qwen", path=["turn_mode"])
     else:
         if "protocol" not in data or "provider" in data:
             raise vol.Invalid("Text models require a protocol", path=["protocol"])
@@ -65,6 +69,8 @@ MODEL_SCHEMA = vol.All(vol.Schema({
     vol.Optional("instructions", default=DEFAULT_PROMPT): str,
     vol.Optional("llm_apis", default=list): [str],
     vol.Optional("conversation_idle_seconds", default=60): vol.All(int, vol.Range(min=5, max=600)),
+    vol.Optional("turn_mode"): vol.In(("auto", "vad", "smart_turn_v2")),
+    **{vol.Optional(key): vol.All(int, vol.Range(min=0, max=MAX_VOICE_TIMER_MS)) for key in VOICE_TIMERS},
 }), _validate_model_endpoint)
 
 PROVIDER_SCHEMA = vol.Schema({
@@ -152,6 +158,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         {name: provider}, options["instructions"],
         servers, options["conversation_idle_seconds"], title=entry.title,
         mcp_titles={item.subentry_id: item.title for item in mcp_entries},
+        turn_mode=options.get("turn_mode", "auto"),
+        **{key: options.get(key, default) for key, default in VOICE_TIMERS.items()},
     )
     entry.runtime_data = settings, parent.id, None
     registry = er.async_get(hass)

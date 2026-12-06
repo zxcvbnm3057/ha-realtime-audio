@@ -122,6 +122,9 @@ class RoseAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
                 if voice:
                     data["provider"] = self._provider
                     data["conversation_idle_seconds"] = values["conversation_idle_seconds"]
+                    data.update({key: saved[key] for key in ("opening_delay_ms", "playback_idle_ms") if key in saved})
+                    if "turn_mode" in previous:
+                        data["turn_mode"] = previous["turn_mode"]
                 else:
                     data.update(protocol=self._protocol, llm_apis=values.get("llm_apis", []))
                     if self._protocol == "chat_completions" and values.get("disable_thinking"):

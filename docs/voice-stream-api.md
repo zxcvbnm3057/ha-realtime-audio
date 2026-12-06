@@ -39,7 +39,8 @@
 | `provider` | 可选。省略 `model_id` 时，只有该厂商恰好有一个已启用的语音模型才能连接。两个字段同时填写时须匹配。 |
 | `input_rate` | 必填，实际采样率，整数，范围 8000–96000 Hz。 |
 | `format` | 必填，固定为 `pcm_s16le`。 |
-| `mode` | `manual`（默认）、`vad` 或 `smart_turn_v2`（仅千问）。 |
+| `mode` | `manual`（默认）、`auto`（由所选模型的 Rose Assistant 配置决定）、`vad` 或 `smart_turn_v2`（仅千问）。 |
+| `playback_ack` | 可选布尔值。设为 `true` 表示支持每轮播放完成回执。 |
 
 等到 `ready` 再开始发送音频。插件允许免认证连接，全实例同一时刻只接受一条语音连接。若请求带有 `Origin`，其值须与请求的 HA 协议、主机和端口一致。开启 **Allow voice chat** 后，能访问此入口的客户端可使用配置的模型额度，并通过 Assist 工具查询和控制已暴露的设备。
 
@@ -60,7 +61,7 @@
 | `commit` | 无 | 手动模式提交本轮音频并请求回复。 |
 | `cancel` | 无 | 手动模式请求取消正在生成的回复，并触发 `clear_audio`。 |
 | `playback_interrupted` | `item_id`、`content_index`、`audio_end_ms` | OpenAI Realtime 收到带音频项的 `clear_audio` 后回报进度。前两项原样复制，`audio_end_ms` 为从该音频项起点算起的已播毫秒数，取 `0` 到 `duration_ms` 之间的整数。服务端据此移除上下文中未播放的部分。 |
-| `playback_finished` | 无 | 收到 `session_ended` 且剩余音频实际播完后发送。服务端随后关闭连接。 |
+| `playback_finished` | 可选 `response_id` | 收到带 `playback_ack: true` 的 `turn_done` 且该轮音频播完后，带原 `response_id` 发送。收到 `session_ended` 且剩余音频播完后，发送不带 `response_id` 的回执，服务端随后关闭连接。 |
 
 ## 服务端事件
 
@@ -78,7 +79,8 @@
 | `clear_audio` | 可带 `item_id`、`content_index`、`duration_ms` | 停止并清空待播音频。带音频项字段时可回报 `playback_interrupted`。 |
 | `tool_result` | `name`、`ok` | 结构化工具调用的执行状态。 |
 | `response_done` | `response_id` | 当前模型响应请求了工具，插件回传结果后继续生成。 |
-| `turn_done` | `response_id`、`status`（`completed` 或 `cancelled`） | 当前回复结束。客户端播放器可能还有已缓冲的音频。 |
+| `turn_done` | `response_id`、`status`（`completed` 或 `cancelled`）、可选 `playback_ack` | 当前回复结束。若请求了播放完成回执，请等已缓冲的音频播完再确认。 |
+| `session_idle` | 无 | 上一轮播完后未检测到新轮次，服务端将关闭连接。 |
 | `session_ending` | 无 | 模型调用了结束工具。停止上传录音，继续播放已缓冲的音频。 |
 | `session_ended` | 无 | 会话不再生成新回复。播完缓存队列后发送 `playback_finished`。 |
 | `error` | `code` | 见下文。 |

@@ -1,5 +1,5 @@
 {
-  "entity": {"number": {"opening_delay": {"name": "Opening greeting delay (0 disables)"}}},
+  "entity": {"number": {"opening_delay": {"name": "Opening greeting delay (0 disables)"}, "playback_idle": {"name": "Idle timeout after playback (0 disables)"}}},
   "config": {
     "step": {
       "user": {

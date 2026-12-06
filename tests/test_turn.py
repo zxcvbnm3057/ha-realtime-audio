@@ -26,6 +26,62 @@ class ModelEndpointTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_idle_deadline_starts_after_playback_ack_and_yields_to_new_turn(self):
+        for followup in (None, "committed", "invalid"):
+            with self.subTest(followup=followup):
+                await self.check_playback_idle(followup)
+
+    async def check_playback_idle(self, followup):
+        events = asyncio.Queue()
+        done = asyncio.Event()
+        followup_committed = asyncio.Event()
+        session_idle = asyncio.Event()
+
+        async def upstream():
+            yield {"type": "response.audio.delta", "response_id": "r1", "delta": "AQI="}
+            yield {"type": "response.done", "response": {"id": "r1", "status": "completed"}}
+            while True:
+                yield await events.get()
+
+        async def incoming():
+            await done.wait()
+            yield {"type": "playback_finished", "response_id": "stale"}
+            await asyncio.sleep(0.06)
+            self.assertFalse(session_idle.is_set())
+            yield {"type": "playback_finished", "response_id": "r1"}
+            if followup:
+                events.put_nowait({"type": "input_audio_buffer.speech_started"})
+                if followup == "invalid":
+                    await asyncio.sleep(0.06)
+                    self.assertFalse(session_idle.is_set())
+                    events.put_nowait({"type": "input_audio_buffer.speech_stopped", "reason": "turn_invalid", "item_id": "turn"})
+                    await asyncio.Future()
+                events.put_nowait({"type": "input_audio_buffer.committed", "item_id": "turn"})
+                await followup_committed.wait()
+                await asyncio.sleep(0.06)
+                self.assertFalse(session_idle.is_set())
+            else:
+                await asyncio.Future()
+
+        async def notify(message):
+            if message["type"] == "turn_done":
+                self.assertTrue(message["playback_ack"])
+                done.set()
+            elif message["type"] == "session_idle":
+                session_idle.set()
+            elif message["type"] == "input_committed":
+                followup_committed.set()
+
+        async def ignore(_):
+            pass
+
+        provider = providers.QwenRealtime(providers.Settings("test", "qwen", "voice"))
+        session = providers.RealtimeSession(provider, ignore, upstream())
+        await asyncio.wait_for(bridge.VoiceBridge(session, 16000, "smart_turn_v2").run(
+            incoming(), notify, ignore, ignore, 1, playback_idle_ms=30,
+        ), 2)
+        self.assertEqual(session_idle.is_set(), followup != "committed")
+
     async def test_qwen_opening_waits_for_deadline_and_server_confirmation(self):
         for scenario in ("idle", "speech", "speech_before_confirmation", "disabled", "manual"):
             with self.subTest(scenario=scenario):
