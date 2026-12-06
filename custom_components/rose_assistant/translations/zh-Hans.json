@@ -1,4 +1,5 @@
 {
+  "entity": {"number": {"opening_delay": {"name": "开场问候等待时间（0 为关闭）"}}},
   "config": {
     "step": {
       "user": {

@@ -35,6 +35,8 @@ END_TOOL = {
 INSTRUCTIONS = ("Converse naturally in the user's language. If the user clearly asks to end the conversation, "
                 "call end_conversation. After that tool confirms the request, speak one short goodbye "
                 "in the user's language without calling any tool again.")
+OPENING_ITEM_ID = "item_opening_greeting"
+OPENING_DELAY_SECONDS = 5.0
 
 
 class ProviderError(Exception):
@@ -212,16 +214,28 @@ async def converse(
     async with connect(URL, additional_headers={"Authorization": f"Bearer {api_key}"}) as ws:
 
         generating: set[str] = set()
+        opening_changed = asyncio.Event()
+        opening_skipped = False
 
         async def messages():
+            nonlocal opening_skipped
             async for frame in ws:
                 message = json.loads(frame)
                 if message.get("type") == "error":
-                    code = message.get("error", {}).get("code", "unknown")
-                    raise ProviderError(f"千问服务返回错误（{code}）")
-                if message["type"] == "response.created":
+                    error = message.get("error", {})
+                    code = error.get("code", "unknown")
+                    detail = "：".join(str(error[field]) for field in ("param", "message") if error.get(field))
+                    summary = f"千问服务返回错误（{code}）" + (f"：{detail}" if detail else "")
+                    raise ProviderError(summary.replace(api_key, "[已隐藏]") if api_key else summary)
+                kind = message["type"]
+                if kind in {"input_audio_buffer.speech_started", "input_audio_buffer.committed", "response.created"}:
+                    opening_skipped = True
+                    opening_changed.set()
+                elif kind == "conversation.item.created" and message["item"]["id"] == OPENING_ITEM_ID:
+                    opening_changed.set()
+                if kind == "response.created":
                     generating.add(message["response"]["id"])
-                elif message["type"] == "response.done":
+                elif kind == "response.done":
                     generating.discard(message["response"]["id"])
                 yield message
 
@@ -256,16 +270,45 @@ async def converse(
                 }
             })
             await wait_for("session.updated")
+        loop = asyncio.get_running_loop()
+        opening_deadline = loop.time() + OPENING_DELAY_SECONDS
+
+        async def greet_if_idle() -> None:
+            while not opening_changed.is_set() and loop.time() < opening_deadline:
+                # Event loop timers may fire before the monotonic deadline.
+                try:
+                    async with asyncio.timeout_at(opening_deadline):
+                        await opening_changed.wait()
+                except TimeoutError:
+                    continue
+            if opening_skipped:
+                return
+            await send({
+                "type": "conversation.item.create",
+                "item": {
+                    "id": OPENING_ITEM_ID,
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "请用中文简短打个招呼，并邀请我说话。"}],
+                },
+            })
+            try:
+                async with asyncio.timeout(15):
+                    await opening_changed.wait()
+            except TimeoutError as exc:
+                raise ProviderError("等待千问确认开场指令超时") from exc
+            if not opening_skipped:
+                await send({"type": "response.create", "response": {"modalities": ["text", "audio"]}})
+
         with (
                 sd.RawInputStream(device=input_device, samplerate=input_rate, channels=1, dtype="int16") as mic,
                 sd.RawOutputStream(device=output_device, samplerate=output_rate, channels=1, dtype="int16") as speaker,
         ):
-            print('可以说话了。对千问说“结束对话”可退出。', flush=True)
+            print('可以直接说话。千问若在 5 秒内未检测到你开口，会主动问候。说“结束对话”可退出。', flush=True)
             if speaker_mode:
                 print("外放模式：回复期间麦克风静音。佩戴耳机后可用 --headphones 启用打断。", flush=True)
             mic_stopped = asyncio.Event()
             playback: asyncio.Queue[bytes | None] = asyncio.Queue()
-            loop = asyncio.get_running_loop()
             playing = False
             mute_until = 0.0
             playback_generation = 0
@@ -331,6 +374,7 @@ async def converse(
                     tasks.create_task(upload())
                     tasks.create_task(receive_and_finish())
                     tasks.create_task(play())
+                    tasks.create_task(greet_if_idle())
             except * (ProviderError, OSError, ValueError, sd.PortAudioError, WebSocketException) as errors:
                 raise ProviderError(str(errors.exceptions[0])) from errors
 

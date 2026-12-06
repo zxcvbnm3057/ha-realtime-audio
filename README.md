@@ -38,7 +38,9 @@
 
 千问的输入转写在说话时通过 `user_text_partial` 更新，随后用 `user_text` 替换为最终字幕。被语义轮次判定无效的临时字幕通过 `user_text_discard` 移除。
 
-`conversation_idle_seconds` 默认 60 秒，从连接就绪开始计时，每段非空模型回复音频刷新时限。到期时服务端发送 `model_reply_timeout` 并结束 WebSocket 会话。
+千问语音设备的 **配置** 区域中，与 **Allow voice chat** 同组的 **开场问候等待时间** 默认是 `5000 ms`，可按 `1 ms` 调整，`0` 为关闭。新建 `smart_turn_v2` 会话使用保存的值；等待期间持续上传音频，千问检测到用户开口后会取消问候。手动模式和 OpenAI 不受影响。
+
+`conversation_idle_seconds` 默认 60 秒，从连接就绪开始计时，每段非空模型回复音频刷新时限。到期时服务端发送 `model_reply_timeout` 并结束 WebSocket 会话。开场等待时间应短于这个超时，并为模型生成语音留出余量。
 
 语音模型默认加载与文本模型选择 **Device control** 时相同的 HA Assist 内置工具集。外部 MCP 是可选扩展，可通过相应子设备的 **Allow unauthenticated voice calls** 开关启用，开启后需重新连接语音页。页面显示发送给模型的工具名、MCP 加载状态和结构化调用的执行状态。只有协议层的函数调用事件可以触发工具，字幕中的 `<invoke>` 或 `<function>` 只是模型输出。
 
@@ -84,7 +86,7 @@ python -m pip install -r .\requirements-demo.txt
 python .\qwen_demo.py
 ```
 
-如果没有设置 `DASHSCOPE_API_KEY`，程序会提示隐藏输入 API Key。按一次回车后，`smart_turn_v2` 自动判断谁该说话。可以先告诉千问一个昵称，再问「我刚才让你叫我什么」来测试多轮上下文。说「结束对话」后，千问可调用 `end_conversation`。程序随后停止上传麦克风音频，播放完告别语再退出。
+如果没有设置 `DASHSCOPE_API_KEY`，程序会提示隐藏输入 API Key。按回车建立会话后可以直接说话；如果会话就绪后的 5 秒内千问的 `smart_turn_v2` 没有报告用户开口，程序会请求千问主动问候一次。可以先告诉千问一个昵称，再问「我刚才让你叫我什么」来测试多轮上下文。说「结束对话」后，千问可调用 `end_conversation`。程序随后停止上传麦克风音频，播放完告别语再退出。
 
 默认使用系统输入和输出设备。运行 `python .\qwen_demo.py --list-devices` 可查看设备编号，然后用 `--input-device` 和 `--output-device` 选择设备。使用耳机可减少扬声器回声触发语音检测。
 

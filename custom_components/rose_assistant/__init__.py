@@ -26,7 +26,7 @@ DEFAULT_PROMPT = (
     "Use Home Assistant tools to check or change devices. Never claim an action succeeded "
     "unless its tool result confirms success."
 )
-PLATFORMS = ["conversation", "binary_sensor", "switch"]
+PLATFORMS = ["conversation", "binary_sensor", "switch", "number"]
 def _validate_model_endpoint(data: dict[str, Any]) -> dict[str, Any]:
     if data["kind"] == "voice":
         if data.get("provider") not in PROVIDERS or "protocol" in data:

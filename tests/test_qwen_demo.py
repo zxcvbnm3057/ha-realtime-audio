@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from collections import deque
 from contextlib import asynccontextmanager, redirect_stdout
 from io import StringIO
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 try:
@@ -13,6 +14,13 @@ except ModuleNotFoundError as exc:
     if exc.name not in {"sounddevice", "websockets"}:
         raise
     raise unittest.SkipTest("Install requirements-demo.txt to test the local demo") from exc
+
+
+def opening_item_created(sent: list[dict[str, Any]]) -> dict[str, Any]:
+    request, = [event for event in sent if event["type"] == "conversation.item.create"]
+    assert request["item"]["role"] == "user"
+    assert request["item"]["content"][0]["type"] == "input_text"
+    return {"type": "conversation.item.created", "item": request["item"]}
 
 
 class DemoTests(unittest.IsolatedAsyncioTestCase):
@@ -34,9 +42,9 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
                     captured.set()
 
             async def __aiter__(self):
+                yield json.dumps({"type": "session.created"})
+                yield json.dumps({"type": "session.updated"})
                 for event in (
-                    {"type": "session.created"},
-                    {"type": "session.updated"},
                     {"type": "response.created", "response": {"id": "r1"}},
                 ):
                     yield json.dumps(event)
@@ -158,6 +166,124 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[1]["item"]["call_id"], "c1")
         self.assertEqual(sent[2:], [{"type": "response.create"}])
         self.assertEqual(played, [b"\x07\x08", "aborted", "restarted", b"\x01\x02", b"\x03\x04", "drained", "closed"])
+
+    async def test_opening_depends_on_server_speech_events(self) -> None:
+        for speech in (None, "before_deadline", "before_confirmation"):
+            with self.subTest(speech=speech):
+                await self.check_opening(speech)
+
+    async def check_opening(self, speech: str | None) -> None:
+        sent = []
+        played = []
+        output = StringIO()
+        assert_equal = self.assertEqual
+        assert_greater_equal = self.assertGreaterEqual
+        captured = asyncio.Event()
+        opening_sent = asyncio.Event()
+        greeting_sent = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        delay = 0.05
+        opening_sent_at = 0.0
+
+        class Socket:
+            async def send(self, raw: str) -> None:
+                nonlocal opening_sent_at
+                event = json.loads(raw)
+                sent.append(event)
+                if event["type"] == "input_audio_buffer.append":
+                    captured.set()
+                elif event["type"] == "conversation.item.create" and event["item"]["type"] == "message":
+                    opening_sent_at = loop.time()
+                    opening_sent.set()
+                elif event["type"] == "response.create" and "response" in event:
+                    greeting_sent.set()
+
+            async def __aiter__(self) -> AsyncIterator[str]:
+                yield json.dumps({"type": "session.created"})
+                ready_at = loop.time()
+                yield json.dumps({"type": "session.updated"})
+                await asyncio.wait_for(captured.wait(), 1)
+                speech_started = {"type": "input_audio_buffer.speech_started", "item_id": "u1"}
+                if speech == "before_deadline":
+                    yield json.dumps(speech_started)
+                    await asyncio.sleep(delay)
+                    assert_equal(opening_sent.is_set(), False)
+                else:
+                    yield json.dumps({"type": "conversation.item.ambient_audio_transcription.delta"})
+                    await asyncio.wait_for(opening_sent.wait(), 1)
+                    assert_greater_equal(opening_sent_at - ready_at, delay)
+                    confirmation = opening_item_created(sent)
+                    yield json.dumps({"type": "conversation.item.created", "item": {"id": "unrelated"}})
+                    assert_equal(greeting_sent.is_set(), False)
+                    if speech == "before_confirmation":
+                        yield json.dumps(speech_started)
+                    yield json.dumps(confirmation)
+                    if speech is None:
+                        await asyncio.wait_for(greeting_sent.wait(), 1)
+                        yield json.dumps({"type": "response.created", "response": {"id": "greet"}})
+                        yield json.dumps({"type": "response.audio_transcript.delta",
+                                          "response_id": "greet", "delta": "你好"})
+                        yield json.dumps({"type": "response.audio.delta", "response_id": "greet", "delta": "AQI="})
+                        yield json.dumps({"type": "response.done", "response": {"id": "greet", "status": "completed"}})
+                yield json.dumps({"type": "response.done", "response": {
+                    "id": "r1", "status": "completed", "output": [
+                        {"type": "function_call", "name": "end_conversation", "call_id": "c1", "arguments": "{}"},
+                    ],
+                }})
+                yield json.dumps({"type": "response.audio.delta", "response_id": "r2", "delta": "AwQ="})
+                yield json.dumps({"type": "response.done", "response": {"id": "r2", "status": "completed"}})
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            yield Socket()
+
+        mic = MagicMock()
+        mic.__enter__.return_value.read_available = 1
+
+        def read(_):
+            mic.__enter__.return_value.read_available = 0
+            return b"\x01\x02", False
+
+        mic.__enter__.return_value.read.side_effect = read
+        speaker = MagicMock()
+        speaker.__enter__.return_value.latency = 0.01
+        speaker.__enter__.return_value.write.side_effect = lambda pcm: played.append(pcm)
+        with (
+            redirect_stdout(output),
+            patch.object(qwen_demo, "OPENING_DELAY_SECONDS", delay),
+            patch.object(qwen_demo, "connect", connect),
+            patch.object(qwen_demo, "device_rate", side_effect=[16000, 24000]),
+            patch.object(qwen_demo.sd, "RawInputStream", return_value=mic),
+            patch.object(qwen_demo.sd, "RawOutputStream", return_value=speaker),
+        ):
+            await qwen_demo.converse("test-key", None, None)
+
+        self.assertEqual(sent[0]["type"], "session.update")
+        self.assertEqual(sent[1], {"type": "input_audio_buffer.append", "audio": "AQI="})
+        self.assertEqual(greeting_sent.is_set(), speech is None)
+        self.assertEqual(played, [b"\x01\x02", b"\x03\x04"] if speech is None else [b"\x03\x04"])
+        self.assertNotIn("你：", output.getvalue())
+
+    async def test_provider_error_includes_details_without_api_key(self) -> None:
+        class Socket:
+            async def __aiter__(self) -> AsyncIterator[str]:
+                yield json.dumps({"type": "error", "error": {
+                    "code": "invalid_value", "param": "response.create",
+                    "message": "Opening request rejected (test-key)",
+                }})
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            yield Socket()
+
+        with (
+            patch.object(qwen_demo, "connect", connect),
+            patch.object(qwen_demo, "device_rate", side_effect=[16000, 24000]),
+            self.assertRaisesRegex(qwen_demo.ProviderError, "invalid_value.*response.create.*Opening request rejected")
+            as error,
+        ):
+            await qwen_demo.converse("test-key", None, None)
+        self.assertNotIn("test-key", str(error.exception))
 
     async def test_late_user_transcript_prints_before_reply_without_delaying_audio(self) -> None:
         output = StringIO()

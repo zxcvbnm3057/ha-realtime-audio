@@ -26,6 +26,65 @@ class ModelEndpointTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_qwen_opening_waits_for_deadline_and_server_confirmation(self):
+        for scenario in ("idle", "speech", "speech_before_confirmation", "disabled", "manual"):
+            with self.subTest(scenario=scenario):
+                await self.check_qwen_opening(scenario)
+
+    async def check_qwen_opening(self, scenario):
+        sent = []
+        events = asyncio.Queue()
+        received = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        delay_ms = 35
+        started = loop.time()
+        speech = {"type": "input_audio_buffer.speech_started"}
+
+        async def upstream():
+            while True:
+                yield await events.get()
+
+        async def send(message):
+            sent.append(message["type"])
+            if message["type"] == "input_audio_buffer.append" and scenario == "speech":
+                events.put_nowait(speech)
+            if message["type"] == "conversation.item.create":
+                self.assertGreaterEqual(loop.time() - started, delay_ms / 1000)
+                events.put_nowait({"type": "conversation.item.created", "item": {"id": "unrelated"}})
+                if scenario == "speech_before_confirmation":
+                    events.put_nowait(speech)
+                events.put_nowait({"type": "conversation.item.created", "item": message["item"]})
+            if message["type"] == "response.create":
+                self.assertEqual(message["response"]["modalities"], ["text", "audio"])
+                events.put_nowait({"type": "response.audio.delta", "response_id": "greeting", "delta": "AQI="})
+
+        async def incoming():
+            yield b"\x01\x02"
+            if scenario == "idle":
+                await asyncio.wait_for(received.wait(), 1)
+            else:
+                await asyncio.sleep(0.12)
+
+        async def audio(data):
+            self.assertEqual(data, b"\x01\x02")
+            received.set()
+
+        async def notify(_):
+            pass
+
+        provider = providers.QwenRealtime(providers.Settings("test", "qwen", "voice"))
+        session = providers.RealtimeSession(provider, send, upstream())
+        mode = "manual" if scenario == "manual" else "smart_turn_v2"
+        await bridge.VoiceBridge(session, 16000, mode).run(
+            incoming(), notify, audio, notify, 1, opening_delay_ms=0 if scenario == "disabled" else delay_ms,
+        )
+        expected = ["input_audio_buffer.append"]
+        if scenario in ("idle", "speech_before_confirmation"):
+            expected.append("conversation.item.create")
+        if scenario == "idle":
+            expected.append("response.create")
+        self.assertEqual(sent, expected)
+
     async def test_structured_end_call_closes_without_model_follow_up(self):
         ending = asyncio.Event()
         output = []

@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 import json
 
 from .audio import Resampler
-from .providers import Json, OpenAIRealtime, ProviderError, RealtimeSession, ToolCall
+from .providers import Json, OpenAIRealtime, ProviderError, QwenRealtime, RealtimeSession, ToolCall
 
 MIN_INPUT_MS = 100
 MAX_FRAME_BYTES = 65536
@@ -44,6 +44,8 @@ class VoiceBridge:
         send_audio: Callable[[bytes], Awaitable[None]],
         call_tool: Callable[[ToolCall], Awaitable[Json]],
         reply_idle_seconds: float,
+        *,
+        opening_delay_ms: int = 0,
     ) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + reply_idle_seconds
@@ -53,6 +55,28 @@ class VoiceBridge:
         pending_truncation: tuple[str, int, int] | None = None
         ending = False
         awaiting_playback = False
+        opening_activity = asyncio.Event()
+        opening_confirmed = asyncio.Event()
+        opening_deadline = loop.time() + opening_delay_ms / 1000
+
+        def still_idle() -> bool:
+            return not opening_activity.is_set()
+
+        async def greet_if_idle() -> None:
+            while still_idle() and loop.time() < opening_deadline:
+                try:
+                    async with asyncio.timeout_at(opening_deadline):
+                        await opening_activity.wait()
+                except TimeoutError:
+                    continue
+            if still_idle() and await self.session.add_opening_prompt(still_idle):
+                try:
+                    async with asyncio.timeout(15):
+                        await opening_confirmed.wait()
+                except TimeoutError as exc:
+                    if still_idle():
+                        raise ProviderError("opening_confirmation_timeout") from exc
+                await self.session.request_opening_reply(still_idle)
 
         async def clear_audio() -> None:
             nonlocal audio_item, pending_truncation
@@ -120,6 +144,11 @@ class VoiceBridge:
             seen: set[str] = set()
             pending_calls: dict[str, dict[str, ToolCall]] = {}
             async for event in self.session.events():
+                if event.kind in ("speech_started", "input_committed", "response_started", "audio", "completed"):
+                    opening_activity.set()
+                    opening_confirmed.set()
+                elif event.kind == "opening_confirmed":
+                    opening_confirmed.set()
                 if event.kind == "audio" and isinstance(event.data, bytes) and event.data:
                     now = loop.time()
                     expires_at = timeout.when()
@@ -214,12 +243,20 @@ class VoiceBridge:
                     await send_json({"type": "turn_done", "status": event.kind,
                                      "response_id": event.response_id})
 
-        tasks = (asyncio.create_task(upload()), asyncio.create_task(download()))
+        tasks = [asyncio.create_task(upload()), asyncio.create_task(download())]
+        opening_task = None
+        if opening_delay_ms > 0 and self.mode == "smart_turn_v2" and isinstance(self.session.provider, QwenRealtime):
+            opening_task = asyncio.create_task(greet_if_idle())
+            tasks.append(opening_task)
         try:
             async with timeout:
-                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    task.result()
+                pending = set(tasks)
+                while pending:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for task in done:
+                        task.result()
+                    if done - {opening_task}:
+                        break
         except TimeoutError as exc:
             if timeout.expired():
                 raise ProviderError("model_reply_timeout") from exc

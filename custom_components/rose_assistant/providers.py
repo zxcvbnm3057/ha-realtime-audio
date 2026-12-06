@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 Json = dict[str, Any]
+OPENING_ITEM_ID = "item_opening_greeting"
 
 
 class ProviderError(Exception):
@@ -137,6 +138,8 @@ class QwenRealtime(RealtimeProvider):
     transcript_event = "response.audio_transcript.delta"
 
     def parse(self, message: Json) -> Event | None:
+        if message.get("type") == "conversation.item.created" and message["item"]["id"] == OPENING_ITEM_ID:
+            return Event("opening_confirmed")
         if message.get("type") == "conversation.item.input_audio_transcription.delta":
             return Event("user_text_partial", message.get("text", "") + message.get("stash", ""),
                          item_id=message["item_id"])
@@ -206,6 +209,23 @@ class RealtimeSession:
         async with self._send_lock:
             await self.send({"type": "input_audio_buffer.commit"})
             await self.send({"type": "response.create"})
+
+    async def add_opening_prompt(self, still_idle: Callable[[], bool]) -> bool:
+        async with self._send_lock:
+            if not still_idle():
+                return False
+            await self.send({"type": "conversation.item.create", "item": {
+                "id": OPENING_ITEM_ID, "type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": (
+                    "请用中文简短打个招呼并邀请我说话，不要调用工具。"
+                )}],
+            }})
+            return True
+
+    async def request_opening_reply(self, still_idle: Callable[[], bool]) -> None:
+        async with self._send_lock:
+            if still_idle():
+                await self.send({"type": "response.create", "response": {"modalities": ["text", "audio"]}})
 
     async def cancel(self) -> None:
         async with self._send_lock:

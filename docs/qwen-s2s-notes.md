@@ -12,6 +12,7 @@
 依据 [Realtime 指南及官方示例](https://platform.qianwenai.com/docs/developer-guides/speech/qwen-audio-realtime)、[接入流程](https://platform.qianwenai.com/docs/api-reference/qwen-audio-realtime/websocket-access)及[服务端事件](https://platform.qianwenai.com/docs/api-reference/qwen-audio-realtime/server-events)：
 
 - 上行是 16 kHz 单声道 PCM16，经 `input_audio_buffer.append` 发送；下行是 24 kHz 单声道 PCM16，从 `response.audio.delta` 解码后只用于播放。输入转写与输出字幕分别来自不同事件，且可能交错到达。
+- 本地 Demo 收到 `session.updated` 后开始上传麦克风音频并计时 5 秒。是否开口以千问 `smart_turn_v2` 返回的 `input_audio_buffer.speech_started` 为准，不在本地检测。到期仍无用户轮次或模型回复时才写入开场文字；确认对话项后，如果仍未收到开口事件，再用 `response.create` 请求一次语音问候。
 - `smart_turn_v2` 判断是否形成有效轮次，过滤部分附和；不是声学回声消除（AEC）。说话人增强可通过预录音引导模型关注目标说话人，同样不能替代 AEC。
 - 官方示例有两条不同策略：外放时在回复生成和播放期间抑制麦克风，关闭语音打断；耳机隔离声路后，才保持收音并允许打断。外放全双工需要额外的 AEC，例如采用提供 AEC 的媒体客户端，而不是仅打开 `smart_turn_v2`。
 - 结束工具应先回传工具结果，等待最后一次生成和本地播放结束，再关闭 WebSocket。`response.done` 不是扬声器播放完成事件。

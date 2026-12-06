@@ -114,6 +114,7 @@ class VoiceSettings:
     mcp_titles: dict[str, str] = field(default_factory=dict)
     enabled: bool = True
     enabled_mcp: set[str] = field(default_factory=set)
+    opening_delay_ms: int = 5000
 
 
 class VoiceSocketView(HomeAssistantView):
@@ -237,6 +238,7 @@ class VoiceSocketView(HomeAssistantView):
             await bridge.run(
                 _client_messages(ws), ws.send_json, ws.send_bytes, call_tool,
                 settings.reply_idle_seconds,
+                opening_delay_ms=settings.opening_delay_ms,
             )
 
 

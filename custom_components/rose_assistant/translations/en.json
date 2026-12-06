@@ -1,4 +1,5 @@
 {
+  "entity": {"number": {"opening_delay": {"name": "Opening greeting delay (0 disables)"}}},
   "config": {
     "step": {
       "user": {
