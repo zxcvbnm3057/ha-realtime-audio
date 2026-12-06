@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
+from secrets import token_hex
 
 from aiohttp import ClientError as HTTPClientError, WSMsgType, web
 import voluptuous as vol
@@ -128,6 +129,7 @@ class VoiceSettings:
     playback_idle_ms: int = VOICE_TIMERS["playback_idle_ms"]
     turn_mode: str = "auto"
     device_id: str = ""
+    log_transcripts: bool = False
 
     @property
     def turn_modes(self) -> tuple[str, ...]:
@@ -228,14 +230,39 @@ class VoiceSocketView(HomeAssistantView):
         provider: RealtimeProvider, start: Json,
     ) -> None:
         context = Context()
+        conversation_id = token_hex(3)
+        model_transcripts: dict[str, str] = {}
 
-        def record_activity(event: str) -> None:
+        def record_activity(event: str, text: str | None = None) -> None:
             self.hass.bus.async_fire(EVENT_VOICE_ACTIVITY, {
                 ATTR_DEVICE_ID: settings.device_id,
                 "name": settings.title,
                 "event": event,
-                "conversation_id": context.id,
+                "conversation_id": conversation_id,
+                **({"text": text} if text is not None else {}),
             }, context=context)
+
+        async def send_event(message: Json) -> None:
+            if settings.log_transcripts:
+                kind = message["type"]
+                text = message.get("text")
+                if kind == "user_text" and isinstance(text, str) and text.strip():
+                    record_activity("user_transcript", text.strip()[:8192])
+                elif kind == "assistant_text" and isinstance(text, str) and text:
+                    response_id = message["response_id"]
+                    model_transcripts[response_id] = (model_transcripts.get(response_id, "") + text)[:8192]
+                elif kind in ("turn_done", "response_done"):
+                    text = model_transcripts.pop(message["response_id"], "").strip()
+                    if text and message.get("status") != "cancelled":
+                        record_activity("model_transcript", text)
+                elif kind == "session_ending":
+                    for text in model_transcripts.values():
+                        if text := text.strip():
+                            record_activity("model_transcript", text)
+                    model_transcripts.clear()
+            else:
+                model_transcripts.clear()
+            await ws.send_json(message)
 
         instructions, tools, call_tool, reports = await prepare_tools(
             self.hass, context, self.hass.config.language, None,
@@ -269,7 +296,7 @@ class VoiceSocketView(HomeAssistantView):
                                     "tools": names, "mcp_status": mcp_status})
                 bridge = VoiceBridge(session, start["input_rate"], start["mode"])
                 await bridge.run(
-                    _client_messages(ws), ws.send_json, ws.send_bytes, call_tool,
+                    _client_messages(ws), send_event, ws.send_bytes, call_tool,
                     settings.reply_idle_seconds,
                     opening_delay_ms=settings.opening_delay_ms,
                     playback_idle_ms=settings.playback_idle_ms if start["playback_ack"] else 0,

@@ -1,5 +1,5 @@
 {
-  "entity": {"number": {"opening_delay": {"name": "开场问候等待时间（0 为关闭）"}, "playback_idle": {"name": "播放后空闲断开时间（0 为关闭）"}}},
+  "entity": {"number": {"opening_delay": {"name": "开场问候等待时间（0 为关闭）"}, "playback_idle": {"name": "播放后空闲断开时间（0 为关闭）"}}, "switch": {"log_transcripts": {"name": "在活动记录中显示转写"}}},
   "config": {
     "step": {
       "user": {

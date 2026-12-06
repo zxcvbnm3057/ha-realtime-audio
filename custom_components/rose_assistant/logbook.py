@@ -9,6 +9,8 @@ _MESSAGES = {
     "user_speech_started": "User started speaking",
     "model_speech_started": "Model started speaking",
     "conversation_ended": "Voice conversation ended",
+    "user_transcript": "User transcript",
+    "model_transcript": "Model transcript",
 }
 
 
@@ -19,9 +21,12 @@ def async_describe_events(hass, async_describe_event):
     @callback
     def describe(event):
         data = event.data
+        message = f"{_MESSAGES[data['event']]} · {data['conversation_id']}"
+        if "text" in data:
+            message = f"{message} · {data['text']}"
         return {
             "name": data["name"],
-            "message": f"{_MESSAGES[data['event']]} · {data['conversation_id']}",
+            "message": message,
         }
 
     async_describe_event(DOMAIN, EVENT_VOICE_ACTIVITY, describe)
